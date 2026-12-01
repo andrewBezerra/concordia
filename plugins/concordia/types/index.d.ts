@@ -56,6 +56,7 @@ declare module 'claude-code' {
   interface PluginState {
     concordia: {
       agentBirths: Record<string, AgentBirth>
+      agentStops: Record<string, number>
       agents: AgentRow[]
       sessions: BackgroundSession[]
       openAgent: string | null

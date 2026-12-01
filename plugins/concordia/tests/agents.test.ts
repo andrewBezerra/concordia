@@ -68,6 +68,26 @@ test('the view counts the finished agents', async ($, on) => {
   await ui.unmount()
 })
 
+test('an agent whose end the engine announced counts as finished while $.agent.list() still says running', async ($, on) => {
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('agent.list', (): any => ({
+    value: [
+      { id: 'a1', description: 'Still going', type: 'general-purpose', status: 'running' },
+      { id: 'a2', description: 'Already done', type: 'general-purpose', status: 'running' },
+    ],
+  }))
+  on('env.get', () => ({ value: undefined }))
+  on('process.run', (): any => ({ value: { exitCode: 1, stdout: '', stderr: '' } }))
+  on('classic.SubagentStop', (): any => ({}))
+  await $.classic.SubagentStop({ agent_id: 'a2', agent_type: 'general-purpose', agent_transcript_path: '', stop_hook_active: false })
+  await run($, 'concordia-agents')
+  const ui = await $.ui.mount({ plugin: 'concordia', surface: 'terminal', ...VIEW })
+  expect(await ui.find({ type: 'Text', text: /1 of 2 finished/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /^working/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /^finished/ })).toBeDefined()
+  await ui.unmount()
+})
+
 for (const [name, spawnIt, mtime] of [['older than the agent', true, 0], ['of an agent whose start was not seen', false, Date.now() + 60_000]] as const) {
   test(`a progress file ${name} shows no percentage`, async ($, on) => {
     on('ui.open', () => ({ value: { isPlaced: true } }))

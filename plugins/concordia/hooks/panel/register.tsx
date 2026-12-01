@@ -41,6 +41,9 @@ const SESSIONS_PERIOD_MS = 10_000
 const WIDE_BAR = 20
 
 const births = atom({ plugin: 'concordia', key: 'agentBirths' } as const, {} as Record<string, AgentBirth>)
+// When the engine announced each agent's end (SubagentStop), by agent id: $.agent.list() keeps saying "running" until the
+// main session reads the end notification, which in a long turn can take hours.
+const stops = atom({ plugin: 'concordia', key: 'agentStops' } as const, {} as Record<string, number>)
 const agents = atom({ plugin: 'concordia', key: 'agents' } as const, [] as AgentRow[])
 const sessions = atom({ plugin: 'concordia', key: 'sessions' } as const, [] as BackgroundSession[])
 
@@ -78,20 +81,25 @@ async function refreshAgents($: EngineInterface): Promise<void> {
   const known = await read($, births)
   const folder = await progressFolder($)
   const shown = await read($, agents)
+  const stopped = await read($, stops)
   const rows: AgentRow[] = []
   for (const a of list) {
     const birth = known[a.id]
+    // The list's own end wins; otherwise the end the engine announced makes it finished even while the list says running.
+    const listEnded = FINISHED.has(a.status)
+    const stoppedAt = listEnded ? undefined : stopped[a.id]
+    const status = stoppedAt === undefined ? a.status : 'completed'
     // A finished agent writes nothing more: its last progress stands.
     const before = shown.find(row => row.id === a.id)
     const last = before?.progress
     rows.push({
       id: a.id,
       description: a.description,
-      status: a.status,
+      status,
       model: birth?.model,
       startedAt: birth?.startedAt,
-      endedAt: FINISHED.has(a.status) ? (before?.endedAt ?? Date.now()) : undefined,
-      progress: FINISHED.has(a.status) ? last : folder ? await readProgress($, folder, a.description, birth?.startedAt) : undefined,
+      endedAt: stoppedAt ?? (listEnded ? (before?.endedAt ?? Date.now()) : undefined),
+      progress: listEnded ? last : folder ? await readProgress($, folder, a.description, birth?.startedAt) : undefined,
     })
   }
   await update($, agents, () => rows)
@@ -183,6 +191,17 @@ function registerAgents(on: On): void {
       // Without the model and the time, the agent shows with its status alone.
     }
     return started
+  })
+
+  // The end of a subagent, as the engine announces it when the agent stops, not when the main session reads the
+  // notification. Remembered by id; nothing here may stop the event, so it always goes on.
+  on('classic.SubagentStop', async ($, e, next) => {
+    try {
+      if (e.agent_id) await update($, stops, current => ({ ...current, [e.agent_id]: Date.now() }))
+    } catch {
+      // Without it the agent shows as the list says.
+    }
+    return next(e)
   })
 
   on('command.run', { command: 'concordia-agents' }, async $ => {
