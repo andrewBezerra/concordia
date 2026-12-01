@@ -88,6 +88,27 @@ test('an agent whose end the engine announced counts as finished while $.agent.l
   await ui.unmount()
 })
 
+for (const [how, resume] of [
+  ['SubagentStart', ($: any) => $.classic.SubagentStart({ agent_id: 'a2', agent_type: 'general-purpose' })],
+  ['a tool of its own', ($: any) => $.classic.PostToolUse({ agent_id: 'a2', tool_name: 'Bash', tool_input: {}, tool_response: '', tool_use_id: 't' })],
+] as const) {
+  test(`a stopped agent that is resumed (${how}) is at work again`, async ($, on) => {
+    on('ui.open', () => ({ value: { isPlaced: true } }))
+    on('agent.list', (): any => ({ value: [{ id: 'a2', description: 'Resumed', type: 'general-purpose', status: 'running' }] }))
+    on('env.get', () => ({ value: undefined }))
+    on('process.run', (): any => ({ value: { exitCode: 1, stdout: '', stderr: '' } }))
+    on('classic.SubagentStop', (): any => ({}))
+    on('classic.SubagentStart', (): any => ({}))
+    on('classic.PostToolUse', (): any => ({}))
+    await $.classic.SubagentStop({ agent_id: 'a2', agent_type: 'general-purpose', agent_transcript_path: '', stop_hook_active: false })
+    await resume($)
+    await run($, 'concordia-agents')
+    const ui = await $.ui.mount({ plugin: 'concordia', surface: 'terminal', ...VIEW })
+    expect(await ui.find({ type: 'Text', text: /0 of 1 finished/ })).toBeDefined()
+    await ui.unmount()
+  })
+}
+
 for (const [name, spawnIt, mtime] of [['older than the agent', true, 0], ['of an agent whose start was not seen', false, Date.now() + 60_000]] as const) {
   test(`a progress file ${name} shows no percentage`, async ($, on) => {
     on('ui.open', () => ({ value: { isPlaced: true } }))

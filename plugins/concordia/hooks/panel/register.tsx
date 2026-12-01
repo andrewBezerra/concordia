@@ -76,6 +76,15 @@ async function readProgress($: EngineInterface, folder: string, description: str
   }
 }
 
+// A finished subagent can be resumed by a message under the same id: the end recorded for it no longer holds.
+async function forgetStop($: EngineInterface, id: string | undefined): Promise<void> {
+  try {
+    if (id && id in (await read($, stops))) await update($, stops, ({ [id]: _gone, ...rest }) => rest)
+  } catch {
+    // The agent keeps showing as the list says.
+  }
+}
+
 async function refreshAgents($: EngineInterface): Promise<void> {
   const list = await $.agent.list()
   const known = await read($, births)
@@ -201,6 +210,19 @@ function registerAgents(on: On): void {
     } catch {
       // Without it the agent shows as the list says.
     }
+    return next(e)
+  })
+
+  // A finished subagent can be resumed by a message under the same id. The types do not say SubagentStart fires then,
+  // so a tool the agent itself uses (PostToolUse with its agent_id) clears the end too.
+  // The types do not say SubagentStart fires on a resume, so a tool the agent itself uses (PostToolUse with its
+  // agent_id) clears the end too.
+  on('classic.SubagentStart', async ($, e, next) => {
+    await forgetStop($, e.agent_id)
+    return next(e)
+  })
+  on('classic.PostToolUse', async ($, e, next) => {
+    await forgetStop($, e.agent_id)
     return next(e)
   })
 
