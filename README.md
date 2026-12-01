@@ -34,7 +34,8 @@ install besides Claude Code (2.1.287 or later for the panel; `gh` is optional, f
   Tokens per prompt. Close it and it stays closed until `/concordia-panel`.
 - **Agents:** the count of finished subagents, then each one at work with its status, model and time, a percentage only when
   the agent reports one (failures stay for 10 minutes); `/concordia-agents` lists them all, and a screen shows what
-  one said and the tools it called.
+  one said and the tools it called. An agent leaves the card when the engine announces its end (`SubagentStop`), not when the
+  main session reads the notification.
 - **Pull request CI:** the checks of the current branch, links to each failed job and to the checks page, the mean CI time
   per project, and tips drawn from the numbers of its runs.
 - **Tokens per prompt:** the last prompt against the mean of the last 20, and what to change to spend less.
