@@ -215,8 +215,6 @@ function registerAgents(on: On): void {
 
   // A finished subagent can be resumed by a message under the same id. The types do not say SubagentStart fires then,
   // so a tool the agent itself uses (PostToolUse with its agent_id) clears the end too.
-  // The types do not say SubagentStart fires on a resume, so a tool the agent itself uses (PostToolUse with its
-  // agent_id) clears the end too.
   on('classic.SubagentStart', async ($, e, next) => {
     await forgetStop($, e.agent_id)
     return next(e)
