@@ -279,3 +279,13 @@ export const STATE_WORD: Readonly<Record<SpriteState, string>> = { idle: 'idle',
 
 /** What a sprite says to someone who cannot see it. */
 export const altOf = (role: SpriteRole, state: SpriteState) => `${role}: ${STATE_WORD[state]}`
+
+// ---- Animation: four frames a second, only while it shows something that moves.
+
+export const FRAME_MS = 250
+
+/** The frame for an instant: one more every FRAME_MS, so a redraw and a repaint at the same time agree. */
+export const frameAt = (nowMs: number) => Math.max(0, Math.floor(nowMs / FRAME_MS))
+
+/** The clock runs only when the setting allows it, a pane with sprites is on screen, and some agent is at work. */
+export const animates = (o: { enabled: boolean; shownPanes: number; working: number }) => o.enabled && o.shownPanes > 0 && o.working > 0

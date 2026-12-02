@@ -1,5 +1,5 @@
 import { atom, read, update } from 'claude-code'
-import type { EngineInterface, On, Register, RenderInput } from 'claude-code'
+import type { EngineInterface, On, Register, RenderInput, Timer } from 'claude-code'
 
 import type { AgentBirth, AgentProgress, AgentRow, BackgroundSession, CiState, ConversationLine, ProjectCiTime, TokensSummary } from '../../types'
 
@@ -11,7 +11,7 @@ import { conversationLines, SCREEN_LINES } from './conversation'
 import { isCurrentProgress, parseProgress, progressFileName } from './progress'
 import { isMissingFile, parseDecisions, type Decision } from './decisions'
 import { exclusive, safely } from './safely'
-import { altOf, icon, RASTER, rasterCells, roleOf, sprite, stateOf, toSvg } from './sprites'
+import { altOf, animates, FRAME_MS, frameAt, icon, RASTER, rasterCells, roleOf, sprite, stateOf, toSvg } from './sprites'
 import { composeStatus } from './status'
 import { add, addAgentTokens, promptExcerpt, summarizeTokens, tokensReport, tokensStatusLine, total, usageTotal, WINDOW, zero, type PartialRecord, type PromptRecord } from './tokens-stats'
 
@@ -120,6 +120,7 @@ async function refreshAgents($: EngineInterface): Promise<void> {
   }
   await update($, agents, () => rows)
   await refreshOpenScreen($)
+  await safely(() => syncAnimation($))()
 }
 
 async function readConversation($: EngineInterface, id: string): Promise<void> {
@@ -196,20 +197,57 @@ async function startAgents($: EngineInterface, isInteractive: boolean): Promise<
 
 /** Below this many usable columns an agent gets its icon, not its sprite. */
 const NARROW_COLUMNS = 60
-/** The columns a card's border and padding take. */
+/** The columns a card's border and padding take from the pane's body. */
 const CARD_FRAME = 4
 const SPRITE_PX = 48
 
-// The frame the sprites are drawn at; the animation clock moves it and repaints them.
-let spriteFrame = 0
+// The `animate_sprites` setting (on by default), as the module was loaded with it.
+let animationEnabled = true
+// The clock that repaints the working agents' sprites, while one runs.
+let animation: Timer | undefined
+
+/** The frame to draw now: the clock's, or the first when animation is off. */
+const currentFrame = () => (animationEnabled ? frameAt(Date.now()) : 0)
 
 const spriteKey = (agentId: string) => `sprite:${agentId}`
+
+// The panes that draw sprites: the panel's Agents card and the agents view.
+const SPRITE_PANES = new Set(['concordia-panel', 'concordia-agents'])
+
+async function shownSpritePanes($: EngineInterface): Promise<string[]> {
+  return (await $.ui.panes()).filter(p => p.isShown && SPRITE_PANES.has(p.id)).map(p => p.id)
+}
+
+const workingAgents = (rows: readonly AgentRow[]) => rows.filter(a => stateOf(a.status) === 'working')
+
+/** One frame: the working agents' Rasters repainted in place, with no redraw. A sprite not mounted there just declines. */
+async function paintFrame($: EngineInterface): Promise<void> {
+  const panes = await shownSpritePanes($)
+  const working = workingAgents(await read($, agents))
+  if (!animates({ enabled: animationEnabled, shownPanes: panes.length, working: working.length })) return stopAnimation()
+  const frame = currentFrame()
+  for (const requestId of panes)
+    for (const a of working)
+      await $.ui.blit({ requestId, key: spriteKey(a.id), cells: rasterCells(sprite(roleOf(a.type), 'working', frame)) }).catch(() => undefined)
+}
+
+function stopAnimation(): void {
+  animation?.cancel()
+  animation = undefined
+}
+
+/** Starts the clock when something on screen should move, and stops it when nothing does. */
+async function syncAnimation($: EngineInterface): Promise<void> {
+  const should = animates({ enabled: animationEnabled, shownPanes: (await shownSpritePanes($)).length, working: workingAgents(await read($, agents)).length })
+  if (!should) stopAnimation()
+  else animation ??= $.clock.every(FRAME_MS, exclusive(safely(() => paintFrame($))))
+}
 
 type PaneRender = RenderInput<'Pane'>
 
 /** The columns a pane's tree can use, less what wraps it: the body's, the surface's, or a common width. */
-function usableColumns(e: PaneRender, frame: number): number {
-  return (e.props.bodyColumns || e.viewport?.columns || 80) - frame
+function usableColumns(e: PaneRender, inset: number): number {
+  return (e.props.bodyColumns || e.viewport?.columns || 80) - inset
 }
 
 function drawFace($: EngineInterface, e: PaneRender, agentId: string, face: AgentFace, tone: Tone, wide: boolean) {
@@ -217,11 +255,11 @@ function drawFace($: EngineInterface, e: PaneRender, agentId: string, face: Agen
     const { Text } = $.ui.resolve(e)
     return (
       <Text color={COLOR[tone]} bold>
-        {icon(face.role, face.state, spriteFrame)}
+        {icon(face.role, face.state, currentFrame())}
       </Text>
     )
   }
-  const grid = sprite(face.role, face.state, spriteFrame)
+  const grid = sprite(face.role, face.state, currentFrame())
   if (e.surface === 'terminal') {
     const { Raster } = $.ui.resolve(e)
     return <Raster key={spriteKey(agentId)} columns={RASTER.columns} rows={RASTER.rows} cells={rasterCells(grid)} />
@@ -234,9 +272,9 @@ function drawFace($: EngineInterface, e: PaneRender, agentId: string, face: Agen
 }
 
 /** An agent as a character: the sprite on the left, then its name, its facts, its progress and the way to its screen. */
-function drawAgent($: EngineInterface, e: PaneRender, agentId: string, face: AgentFace, tone: Tone, progress: string | undefined, frame: number) {
+function drawAgent($: EngineInterface, e: PaneRender, agentId: string, face: AgentFace, tone: Tone, progress: string | undefined, inset: number) {
   const { Box, Button, Text } = $.ui.resolve(e)
-  const wide = usableColumns(e, frame) >= NARROW_COLUMNS
+  const wide = usableColumns(e, inset) >= NARROW_COLUMNS
   return (
     <Box flexDirection="row" marginTop={1}>
       <Box flexShrink={0}>{drawFace($, e, agentId, face, tone, wide)}</Box>
@@ -733,7 +771,8 @@ function registerPane(on: On): void {
   })
 }
 
-export const register: Register = on => {
+export const register: Register = (on, options) => {
+  animationEnabled = options.animate_sprites !== false
   registerPane(on)
   registerAgents(on)
   registerCi(on)
