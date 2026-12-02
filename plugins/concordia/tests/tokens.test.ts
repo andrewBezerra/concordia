@@ -1,6 +1,6 @@
 import { expect, mock, test } from 'claude-code/testing'
 
-import { promptExcerpt, suggestions, summarizeTokens, tokensReport, type PromptRecord } from '../hooks/panel/tokens-stats'
+import { addAgentTokens, promptExcerpt, suggestions, summarizeTokens, tokensReport, usageTotal, type PromptRecord } from '../hooks/panel/tokens-stats'
 
 const usage = (input: number, read: number, written: number, output: number) => ({
   input_tokens: input,
@@ -93,4 +93,13 @@ test('the excerpt collapses whitespace, and the short prompt rule still tells sh
   const many = [cheap, cheap, cheap, cheap, cheap, cheap]
   expect(suggestions([...many, costly('short'), costly('also short')]).some(s => s.includes('short prompts'))).toBe(true)
   expect(suggestions([...many, costly('y'.repeat(200)), costly('z'.repeat(200))]).some(s => s.includes('short prompts'))).toBe(false)
+})
+
+test('each subagent sums its own turns, all four kinds of token, apart from the others', () => {
+  expect(usageTotal(usage(100, 2_000, 300, 50))).toBe(2_450)
+  const once = addAgentTokens({}, 'a1', usage(100, 2_000, 300, 50))
+  const twice = addAgentTokens(once, 'a1', usage(1_000, 0, 0, 0))
+  expect(addAgentTokens(twice, 'a2', usage(7, 0, 0, 3))).toEqual({ a1: 3_450, a2: 10 })
+  // The map it got is left as it was.
+  expect(once).toEqual({ a1: 2_450 })
 })

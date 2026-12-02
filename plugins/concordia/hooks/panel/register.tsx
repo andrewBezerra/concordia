@@ -3,7 +3,7 @@ import type { EngineInterface, On, Register } from 'claude-code'
 
 import type { AgentBirth, AgentProgress, AgentRow, BackgroundSession, CiState, ConversationLine, ProjectCiTime, TokensSummary } from '../../types'
 
-import { agentsCard, bar, ciCard, decisionsCard, elapsed, FINISHED, STATUS_NAME, SYMBOL, tokensCard, type Card, type Tone } from './cards'
+import { agentsCard, bar, ciCard, decisionsCard, elapsed, FINISHED, shortTokens, STATUS_NAME, SYMBOL, tokensCard, type Card, type Tone } from './cards'
 import { ciPollIsDue, explainGhFailure, explainGhStartFailure, isFinished, statusLine, summarize, type Check, OPEN_PRS_QUERY, parseOpenPrs, type OpenPr } from './ci-state'
 import { mainWorkflow, measure, needsMeasuring, remember, type Job, type Run, type RunWithJobs } from './ci-times'
 import { conversationLines, SCREEN_LINES } from './conversation'
@@ -11,7 +11,7 @@ import { isCurrentProgress, parseProgress, progressFileName } from './progress'
 import { isMissingFile, parseDecisions, type Decision } from './decisions'
 import { exclusive, safely } from './safely'
 import { composeStatus } from './status'
-import { add, promptExcerpt, summarizeTokens, tokensReport, tokensStatusLine, total, WINDOW, zero, type PartialRecord, type PromptRecord } from './tokens-stats'
+import { add, addAgentTokens, promptExcerpt, summarizeTokens, tokensReport, tokensStatusLine, total, usageTotal, WINDOW, zero, type PartialRecord, type PromptRecord } from './tokens-stats'
 
 // The one hooks module of the plugin. The command hooks in hooks.json are the gate; this is the panel. Everything that
 // touches $ is in this file, because the engine refuses a module that passes $ across an import: the other files here
@@ -29,8 +29,8 @@ async function setStatus($: EngineInterface, part: 'ci' | 'tokens', text: string
 }
 
 // ---- Agents. The subagents of this session and the background sessions. An agent's percentage only appears when the
-// agent itself writes it to a progress file: the API has neither a percentage nor tokens per agent, and the panel never
-// invents one from the status or the elapsed time.
+// agent itself writes it to a progress file: the API has no percentage, and the panel never invents one from the status
+// or the elapsed time. Its tokens are the sum of what each of its turns reported (turn.complete with its agentId).
 //
 // The file: ~/.claude/concordia/agent-progress/<slug of the agent's description>.json, documented in the README.
 
@@ -44,6 +44,8 @@ const births = atom({ plugin: 'concordia', key: 'agentBirths' } as const, {} as 
 // When the engine announced each agent's end (SubagentStop), by agent id: $.agent.list() keeps saying "running" until the
 // main session reads the end notification, which in a long turn can take hours.
 const stops = atom({ plugin: 'concordia', key: 'agentStops' } as const, {} as Record<string, number>)
+// The tokens each subagent spent so far, by agent id, summed from its turns.
+const agentTokens = atom({ plugin: 'concordia', key: 'agentTokens' } as const, {} as Record<string, number>)
 const agents = atom({ plugin: 'concordia', key: 'agents' } as const, [] as AgentRow[])
 const sessions = atom({ plugin: 'concordia', key: 'sessions' } as const, [] as BackgroundSession[])
 
@@ -91,6 +93,7 @@ async function refreshAgents($: EngineInterface): Promise<void> {
   const folder = await progressFolder($)
   const shown = await read($, agents)
   const stopped = await read($, stops)
+  const spent = await read($, agentTokens)
   const rows: AgentRow[] = []
   for (const a of list) {
     const birth = known[a.id]
@@ -109,6 +112,7 @@ async function refreshAgents($: EngineInterface): Promise<void> {
       startedAt: birth?.startedAt,
       endedAt: stoppedAt ?? (listEnded ? (before?.endedAt ?? Date.now()) : undefined),
       progress: listEnded ? last : folder ? await readProgress($, folder, a.description, birth?.startedAt) : undefined,
+      tokens: spent[a.id],
     })
   }
   await update($, agents, () => rows)
@@ -282,7 +286,7 @@ function registerAgents(on: On): void {
               {a.description + (a.model ? ` (${a.model})` : '')}
             </Text>
             <Text color={a.status === 'failed' ? 'red' : a.status === 'completed' ? 'green' : undefined}>
-              {(STATUS_NAME[a.status] ?? a.status) + (a.startedAt ? ` · ${elapsed(now - a.startedAt)}` : '')}
+              {(STATUS_NAME[a.status] ?? a.status) + (a.startedAt ? ` · ${elapsed(now - a.startedAt)}` : '') + (a.tokens ? ` · ${shortTokens(a.tokens)} tok` : '')}
             </Text>
             {a.progress ? <Text>{progressLine(a.progress)}</Text> : <Text dimColor>no progress file</Text>}
             <Button key={`view:${a.id}`} plain onPress={safely(() => openAgent($, a.id))}>
@@ -516,14 +520,18 @@ function registerTokens(on: On): void {
 
   on('turn.complete', async ($, e, next) => {
     const end = await next(e)
+
+    // A subagent's run: what it spent counts for the agent's own card, whatever prompt is open.
+    const agentId = e.agentId
+    const usage = e.usage
+    if (agentId && usage) await safely(() => update($, agentTokens, spent => addAgentTokens(spent, agentId, usage)))()
     if (!open) return end
 
-    // A subagent's run: what it spent counts for the prompt that opened it.
-    if (e.agentId) {
-      if (e.usage) {
-        add(open.partial, e.usage)
-        const u = e.usage
-        open.partial.subagents += u.input_tokens + u.cache_read_input_tokens + u.cache_creation_input_tokens + u.output_tokens
+    // And for the prompt that opened it.
+    if (agentId) {
+      if (usage) {
+        add(open.partial, usage)
+        open.partial.subagents += usageTotal(usage)
       }
       return end
     }

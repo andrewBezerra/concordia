@@ -1,4 +1,4 @@
-import type { TurnUsage } from 'claude-code'
+import type { ModelUsage, TurnUsage } from 'claude-code'
 
 import type { TokensSummary } from '../../types'
 
@@ -121,6 +121,14 @@ export const add = (r: PartialRecord, u: TurnUsage) => {
   r.cacheRead += u.cache_read_input_tokens
   r.cacheWritten += u.cache_creation_input_tokens
   r.output += u.output_tokens
+}
+
+/** Every token of a usage: uncached input, cache read and written, and output. */
+export const usageTotal = (u: ModelUsage) => u.input_tokens + u.cache_read_input_tokens + u.cache_creation_input_tokens + u.output_tokens
+
+/** The tokens spent so far by each subagent, by id, with one more run of the agent's loop added. */
+export function addAgentTokens(spent: Readonly<Record<string, number>>, agentId: string, u: ModelUsage): Record<string, number> {
+  return { ...spent, [agentId]: (spent[agentId] ?? 0) + usageTotal(u) }
 }
 
 /** What the panel's card shows. */

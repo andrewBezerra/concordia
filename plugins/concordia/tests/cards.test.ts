@@ -85,6 +85,13 @@ describe('the panel cards', () => {
     expect(agentsCard([{ id: 'a3', description: 'Model', status: 'failed', endedAt: at1405 - 60_000 }], at1405).tone).toBe('error')
   })
 
+  test('agents: the tokens spent beside the time, and nothing when none were counted', () => {
+    const line = (tokens?: number) => agentsCard([{ id: 'a1', description: 'Engine', status: 'running', startedAt: at1405 - 45_000, tokens }], at1405).lines[1]?.text
+    expect(line(12_345)).toBe('Engine: working · 45 s · 12k tok')
+    expect(line(1_400_000)).toBe('Engine: working · 45 s · 1.4M tok')
+    expect(line(undefined)).toBe('Engine: working · 45 s')
+  })
+
   test('agents: finished ones leave the list; failed ones stay for ten minutes after they end', () => {
     const card = agentsCard(
       [

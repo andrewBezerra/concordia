@@ -178,7 +178,8 @@ export function agentsCard(agents: readonly AgentRow[], now: number): Card {
   for (const a of agents.filter(x => onCard(x, now))) {
     const model = a.model ? ` (${a.model})` : ''
     const time = a.startedAt ? ` · ${elapsed(now - a.startedAt)}` : ''
-    lines.push({ tone: agentTone(a.status), text: `${a.description}${model}: ${STATUS_NAME[a.status] ?? a.status}${time}`, detail: progressOf(a), agentId: a.id })
+    const tokens = a.tokens ? ` · ${shortTokens(a.tokens)} tok` : ''
+    lines.push({ tone: agentTone(a.status), text: `${a.description}${model}: ${STATUS_NAME[a.status] ?? a.status}${time}${tokens}`, detail: progressOf(a), agentId: a.id })
   }
   return { ...base, tone, lines }
 }

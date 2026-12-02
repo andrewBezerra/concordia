@@ -192,3 +192,18 @@ test('a conversation the session cannot read says why on the screen', async ($, 
   expect(await screen.find({ type: 'Text', text: /transcript unavailable/ })).toBeDefined()
   await screen.unmount()
 })
+
+test('an agent shows the tokens its turns spent, even with no prompt open', async ($, on) => {
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('agent.list', (): any => ({ value: [{ id: 'a1', description: 'Count me', type: 'general-purpose', status: 'running' }] }))
+  on('env.get', () => ({ value: undefined }))
+  on('process.run', (): any => ({ value: { exitCode: 1, stdout: '', stderr: '' } }))
+  on('turn.complete', (_$: any, e: any) => ({ text: e.answer, usage: e.usage }))
+  const usage = (input: number) => ({ input_tokens: input, cache_read_input_tokens: 0, cache_creation_input_tokens: 0, output_tokens: 0, model: 'm' })
+  for (const [turnId, input] of [['t1', 9_000], ['t2', 3_000]] as const)
+    await $.turn.complete({ turnId, agentId: 'a1', answer: '', durationMs: 1, isAborted: false, reason: 'answer', usage: usage(input) })
+  await run($, 'concordia-agents')
+  const ui = await $.ui.mount({ plugin: 'concordia', surface: 'terminal', ...VIEW })
+  expect(await ui.find({ type: 'Text', text: /12k tok/ })).toBeDefined()
+  await ui.unmount()
+})

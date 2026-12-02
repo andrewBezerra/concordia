@@ -16,6 +16,8 @@ export type AgentRow = {
   /** When the panel first saw the agent finished; the list cannot tell. */
   endedAt?: number
   progress?: AgentProgress
+  /** Every token the agent's turns spent so far, as turn.complete reports them. */
+  tokens?: number
 }
 
 /** One line of the agent screen: the request, what the agent said, or a tool it called. */
@@ -57,6 +59,8 @@ declare module 'claude-code' {
     concordia: {
       agentBirths: Record<string, AgentBirth>
       agentStops: Record<string, number>
+      /** The tokens each subagent spent so far, by agent id. */
+      agentTokens: Record<string, number>
       agents: AgentRow[]
       sessions: BackgroundSession[]
       openAgent: string | null
