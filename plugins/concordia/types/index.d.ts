@@ -10,6 +10,8 @@ export type AgentBirth = { model: string; startedAt: number }
 export type AgentRow = {
   id: string
   description: string
+  /** The agent type it was spawned as (agent.spawn's subagentType), which picks its sprite. */
+  type?: string
   status: string
   model?: string
   startedAt?: number

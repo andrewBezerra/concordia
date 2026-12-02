@@ -1,15 +1,17 @@
 import { atom, read, update } from 'claude-code'
-import type { EngineInterface, On, Register } from 'claude-code'
+import type { EngineInterface, On, Register, RenderInput } from 'claude-code'
 
 import type { AgentBirth, AgentProgress, AgentRow, BackgroundSession, CiState, ConversationLine, ProjectCiTime, TokensSummary } from '../../types'
 
-import { agentsCard, bar, ciCard, decisionsCard, elapsed, FINISHED, shortTokens, STATUS_NAME, SYMBOL, tokensCard, type Card, type Tone } from './cards'
+import { agentFacts, agentsCard, bar, ciCard, decisionsCard, FINISHED, SYMBOL, tokensCard, type AgentFace, type Card, type Tone } from './cards'
+import { elapsed, STATUS_NAME } from './cards'
 import { ciPollIsDue, explainGhFailure, explainGhStartFailure, isFinished, statusLine, summarize, type Check, OPEN_PRS_QUERY, parseOpenPrs, type OpenPr } from './ci-state'
 import { mainWorkflow, measure, needsMeasuring, remember, type Job, type Run, type RunWithJobs } from './ci-times'
 import { conversationLines, SCREEN_LINES } from './conversation'
 import { isCurrentProgress, parseProgress, progressFileName } from './progress'
 import { isMissingFile, parseDecisions, type Decision } from './decisions'
 import { exclusive, safely } from './safely'
+import { altOf, icon, RASTER, rasterCells, roleOf, sprite, stateOf, toSvg } from './sprites'
 import { composeStatus } from './status'
 import { add, addAgentTokens, promptExcerpt, summarizeTokens, tokensReport, tokensStatusLine, total, usageTotal, WINDOW, zero, type PartialRecord, type PromptRecord } from './tokens-stats'
 
@@ -107,6 +109,7 @@ async function refreshAgents($: EngineInterface): Promise<void> {
     rows.push({
       id: a.id,
       description: a.description,
+      type: a.type,
       status,
       model: birth?.model,
       startedAt: birth?.startedAt,
@@ -185,6 +188,76 @@ async function startAgents($: EngineInterface, isInteractive: boolean): Promise<
   if (!isInteractive) return
   $.clock.every(AGENTS_PERIOD_MS, exclusive(safely(() => refreshAgentsIfShown($))))
   $.clock.every(SESSIONS_PERIOD_MS, exclusive(safely(() => refreshSessionsIfShown($))))
+}
+
+// ---- The agents' sprites. A character per agent beside its facts: a Raster of half blocks on the terminal, an SVG on
+// the other surfaces, and a two-character icon where the room is too narrow for either. The state is always in the
+// facts too, in words: a Raster has no alt text.
+
+/** Below this many usable columns an agent gets its icon, not its sprite. */
+const NARROW_COLUMNS = 60
+/** The columns a card's border and padding take. */
+const CARD_FRAME = 4
+const SPRITE_PX = 48
+
+// The frame the sprites are drawn at; the animation clock moves it and repaints them.
+let spriteFrame = 0
+
+const spriteKey = (agentId: string) => `sprite:${agentId}`
+
+type PaneRender = RenderInput<'Pane'>
+
+/** The columns a pane's tree can use, less what wraps it: the body's, the surface's, or a common width. */
+function usableColumns(e: PaneRender, frame: number): number {
+  return (e.props.bodyColumns || e.viewport?.columns || 80) - frame
+}
+
+function drawFace($: EngineInterface, e: PaneRender, agentId: string, face: AgentFace, tone: Tone, wide: boolean) {
+  if (!wide) {
+    const { Text } = $.ui.resolve(e)
+    return (
+      <Text color={COLOR[tone]} bold>
+        {icon(face.role, face.state, spriteFrame)}
+      </Text>
+    )
+  }
+  const grid = sprite(face.role, face.state, spriteFrame)
+  if (e.surface === 'terminal') {
+    const { Raster } = $.ui.resolve(e)
+    return <Raster key={spriteKey(agentId)} columns={RASTER.columns} rows={RASTER.rows} cells={rasterCells(grid)} />
+  }
+  if (e.surface === 'mobile' || e.surface === 'desktop' || e.surface === 'vscode') {
+    const { Svg } = $.ui.resolve(e)
+    return <Svg source={toSvg(grid)} alt={altOf(face.role, face.state)} width={SPRITE_PX} height={SPRITE_PX} />
+  }
+  return null
+}
+
+/** An agent as a character: the sprite on the left, then its name, its facts, its progress and the way to its screen. */
+function drawAgent($: EngineInterface, e: PaneRender, agentId: string, face: AgentFace, tone: Tone, progress: string | undefined, frame: number) {
+  const { Box, Button, Text } = $.ui.resolve(e)
+  const wide = usableColumns(e, frame) >= NARROW_COLUMNS
+  return (
+    <Box flexDirection="row" marginTop={1}>
+      <Box flexShrink={0}>{drawFace($, e, agentId, face, tone, wide)}</Box>
+      <Box flexDirection="column" marginLeft={wide ? 2 : 1} flexGrow={1}>
+        <Text bold wrap="truncate-end">
+          {face.name}
+        </Text>
+        <Text color={COLOR[tone]} wrap="truncate-end">
+          {face.facts}
+        </Text>
+        {progress && (
+          <Text dimColor wrap="truncate-end">
+            {progress}
+          </Text>
+        )}
+        <Button key={`view:${agentId}`} plain onPress={safely(() => openAgent($, agentId))}>
+          see what it is doing ›
+        </Button>
+      </Box>
+    </Box>
+  )
 }
 
 function registerAgents(on: On): void {
@@ -269,7 +342,7 @@ function registerAgents(on: On): void {
   })
 
   on('ui.render', { component: 'Pane', requestId: AGENTS_PANE }, async ($, e) => {
-    const { Box, Button, Text } = $.ui.resolve(e)
+    const { Box, Text } = $.ui.resolve(e)
     const list = await read($, agents)
     const background = await read($, sessions)
     const now = Date.now()
@@ -280,20 +353,17 @@ function registerAgents(on: On): void {
         <Text bold>Subagents of this session</Text>
         {list.length === 0 && <Text dimColor>No subagents in this session.</Text>}
         {list.length > 0 && <Text>{`${bar(finished / list.length, WIDE_BAR)} ${finished} of ${list.length} finished`}</Text>}
-        {list.map(a => (
-          <Box flexDirection="column" marginTop={1}>
-            <Text bold={!FINISHED.has(a.status)} dimColor={FINISHED.has(a.status)}>
-              {a.description + (a.model ? ` (${a.model})` : '')}
-            </Text>
-            <Text color={a.status === 'failed' ? 'red' : a.status === 'completed' ? 'green' : undefined}>
-              {(STATUS_NAME[a.status] ?? a.status) + (a.startedAt ? ` · ${elapsed(now - a.startedAt)}` : '') + (a.tokens ? ` · ${shortTokens(a.tokens)} tok` : '')}
-            </Text>
-            {a.progress ? <Text>{progressLine(a.progress)}</Text> : <Text dimColor>no progress file</Text>}
-            <Button key={`view:${a.id}`} plain onPress={safely(() => openAgent($, a.id))}>
-              see what it is doing ›
-            </Button>
-          </Box>
-        ))}
+        {list.map(a =>
+          drawAgent(
+            $,
+            e,
+            a.id,
+            { role: roleOf(a.type), state: stateOf(a.status), name: a.description, facts: agentFacts(a, now) },
+            a.status === 'failed' || a.status === 'killed' ? 'error' : a.status === 'completed' ? 'ok' : 'attention',
+            a.progress ? progressLine(a.progress) : 'no progress file',
+            0,
+          ),
+        )}
         <Box marginTop={1}>
           <Text bold>Background sessions</Text>
         </Box>
@@ -605,7 +675,7 @@ function registerPane(on: On): void {
   })
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
-    const { Box, Button, Link, Text } = $.ui.resolve(e)
+    const { Box, Link, Text } = $.ui.resolve(e)
     const cards = [
       // First: it is what changes while agents work.
       agentsCard(await read($, agents), Date.now()),
@@ -625,7 +695,10 @@ function registerPane(on: On): void {
           {c.role}
         </Text>
         <Box flexDirection="column" marginTop={1}>
-          {c.lines.map(l => (
+          {c.lines.map(l =>
+            l.agentId && l.agent ? (
+              drawAgent($, e, l.agentId, l.agent, l.tone, l.detail, CARD_FRAME)
+            ) : (
             <Box flexDirection="column">
               <Text color={COLOR[l.tone]} wrap="wrap">
                 {SYMBOL[l.tone]} {l.text}
@@ -642,13 +715,9 @@ function registerPane(on: On): void {
                   <Link href={link.href}>{link.label}</Link>
                 </Text>
               ))}
-              {l.agentId && (
-                <Button key={`view:${l.agentId}`} plain onPress={safely(() => openAgent($, l.agentId!))}>
-                  {'   see what it is doing ›'}
-                </Button>
-              )}
             </Box>
-          ))}
+            ),
+          )}
         </Box>
       </Box>
     )

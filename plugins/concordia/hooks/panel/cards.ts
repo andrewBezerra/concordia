@@ -1,6 +1,7 @@
 import type { AgentRow, CiState, ProjectCiTime, TokensSummary } from '../../types'
 import type { OpenPr } from './ci-state'
 import type { Decision } from './decisions'
+import { roleOf, stateOf, type SpriteRole, type SpriteState } from './sprites'
 
 // The panel's content without the drawing: one card per feature, with what it does, how it stands now in plain words,
 // and the color of that state.
@@ -9,7 +10,10 @@ export type Tone = 'ok' | 'attention' | 'error' | 'neutral'
 
 export type CardLink = { label: string; href: string }
 
-export type CardLine = { tone: Tone; text: string; detail?: string; agentId?: string; links?: CardLink[] }
+/** An agent drawn as a character: its sprite, its name, and its facts in one line (the state always in words). */
+export type AgentFace = { role: SpriteRole; state: SpriteState; name: string; facts: string }
+
+export type CardLine = { tone: Tone; text: string; detail?: string; agentId?: string; agent?: AgentFace; links?: CardLink[] }
 
 export type Card = { title: string; role: string; tone: Tone; lines: CardLine[] }
 
@@ -152,6 +156,12 @@ function progressOf(a: AgentRow): string {
   return p.step ? `${line} · ${p.step}` : line
 }
 
+/** An agent's facts in one line: its status in words first, then model, time and tokens, each only when known. */
+export function agentFacts(a: AgentRow, now: number): string {
+  const status = STATUS_NAME[a.status] ?? a.status
+  return [status, a.model, a.startedAt ? elapsed(now - a.startedAt) : undefined, a.tokens ? `${shortTokens(a.tokens)} tok` : undefined].filter(Boolean).join(' · ')
+}
+
 /** How long a failed agent stays on the card after it ended. */
 export const FAILURE_VISIBLE_MS = 10 * 60_000
 
@@ -179,7 +189,14 @@ export function agentsCard(agents: readonly AgentRow[], now: number): Card {
     const model = a.model ? ` (${a.model})` : ''
     const time = a.startedAt ? ` · ${elapsed(now - a.startedAt)}` : ''
     const tokens = a.tokens ? ` · ${shortTokens(a.tokens)} tok` : ''
-    lines.push({ tone: agentTone(a.status), text: `${a.description}${model}: ${STATUS_NAME[a.status] ?? a.status}${time}${tokens}`, detail: progressOf(a), agentId: a.id })
+    const status = STATUS_NAME[a.status] ?? a.status
+    lines.push({
+      tone: agentTone(a.status),
+      text: `${a.description}${model}: ${status}${time}${tokens}`,
+      detail: progressOf(a),
+      agentId: a.id,
+      agent: { role: roleOf(a.type), state: stateOf(a.status), name: a.description, facts: agentFacts(a, now) },
+    })
   }
   return { ...base, tone, lines }
 }

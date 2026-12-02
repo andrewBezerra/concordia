@@ -92,6 +92,12 @@ describe('the panel cards', () => {
     expect(line(undefined)).toBe('Engine: working · 45 s')
   })
 
+  test('agents: each one carries its sprite role, its state, and its facts with the status in words first', () => {
+    const card = agentsCard([{ id: 'a1', description: 'Plan it', type: 'concordia:planner', status: 'running', model: 'opus', startedAt: at1405 - 45_000, tokens: 12_000 }], at1405)
+    expect(card.lines[1]?.agent).toEqual({ role: 'planner', state: 'working', name: 'Plan it', facts: 'working · opus · 45 s · 12k tok' })
+    expect(agentsCard([{ id: 'a2', description: 'x', status: 'failed' }], at1405).lines[1]?.agent).toMatchObject({ role: 'orchestrator', state: 'failed', facts: 'failed' })
+  })
+
   test('agents: finished ones leave the list; failed ones stay for ten minutes after they end', () => {
     const card = agentsCard(
       [
