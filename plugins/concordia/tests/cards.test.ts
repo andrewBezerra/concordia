@@ -92,6 +92,18 @@ describe('the panel cards', () => {
     expect(line(undefined)).toBe('Engine: working · 45 s')
   })
 
+  test('every card states itself in a short badge at the right of its header', () => {
+    expect(ciCard(pr({}), at1405).badge).toBe('PR #65 · green')
+    expect(ciCard(pr({ passed: 3, running: 2 }), at1405).badge).toBe('PR #65 · running')
+    expect(ciCard(pr({ failures: ['Web'] }), at1405).badge).toBe('PR #65 · failed')
+    expect(ciCard(null, at1405).badge).toBeUndefined()
+    expect(decisionsCard([], null).badge).toBe('none')
+    expect(decisionsCard([{ title: 'a' }, { title: 'b', blocks: 'x' }], null).badge).toBe('2 pending')
+    expect(agentsCard([{ id: 'a1', description: 'x', status: 'running' }, { id: 'a2', description: 'y', status: 'completed' }], at1405).badge).toBe('1 at work')
+    expect(agentsCard([{ id: 'a2', description: 'y', status: 'completed' }], at1405).badge).toBe('1 finished')
+    expect(tokensCard({ prompts: 3, last: 12_000, mean: 9_000, aboveMean: false, context: 40_000, meanSteps: 4 }).badge).toBe('last 12k')
+  })
+
   test('agents: each one carries its sprite role, its state, and its facts with the status in words first', () => {
     const card = agentsCard([{ id: 'a1', description: 'Plan it', type: 'concordia:planner', status: 'running', model: 'opus', startedAt: at1405 - 45_000, tokens: 12_000 }], at1405)
     expect(card.lines[1]?.agent).toEqual({ role: 'planner', state: 'working', name: 'Plan it', facts: 'working · opus · 45 s · 12k tok' })

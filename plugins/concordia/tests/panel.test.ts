@@ -98,6 +98,16 @@ for (const surface of ['terminal', 'desktop'] as const) {
   })
 }
 
+for (const surface of ['terminal', 'desktop'] as const) {
+  test(`every card header carries its badge, in a theme color, on ${surface}`, async ($, on) => {
+    on('env.get', () => ({ value: undefined }))
+    const ui = await $.ui.mount({ plugin: 'concordia', surface, ...PANEL })
+    const badge = await ui.find({ type: 'Text', text: 'none' })
+    expect(badge?.props.color).toBe('subtle')
+    await ui.unmount()
+  })
+}
+
 test('without gh, the CI card says what is missing and the rest still draws', async ($, on) => {
   mock.clock(on)
   mock.store(on)

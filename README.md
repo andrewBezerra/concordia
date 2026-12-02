@@ -120,7 +120,14 @@ Only `title` is required; `url` must be https, and is where the decision is desc
 approximation of the price tables, not a bill. The history is kept across sessions and projects, in Claude Code's plugin store. Of each prompt's text, only the first 40
 characters are stored, whitespace collapsed; those can still hold whatever you typed. `/concordia-tokens clear` deletes it.
 
-**Agent progress.** The panel shows each subagent's status, model and time. A percentage appears only if the agent writes
+**Agents.** Each subagent is a small pixel-art character beside its facts: the planner, the reviewer and the test author
+each have their own, and any other agent type gets the main session's. On the terminal it is drawn in half blocks; in the
+desktop app and the other surfaces, as an image that says its role and state. Below 60 usable columns it becomes a
+two-character icon. Its state is always written in words too. The characters of the agents at work move, four frames a
+second, only while the panel or `/concordia-agents` is on screen; turn that off with the plugin's `animate_sprites` option
+(`/config`). Beside the time, the tokens the agent's turns spent so far, like `12k tok`.
+
+**Agent progress.** The panel shows each subagent's status, model, time and tokens. A percentage appears only if the agent writes
 one: **the panel never invents progress**, from the status or the elapsed time or anything else. To report progress, have
 the agent write this file, and rewrite it after each finished item. A file older than the agent is ignored, as another
 run's, and so is any file when the panel did not see the agent start:

@@ -15,7 +15,8 @@ export type AgentFace = { role: SpriteRole; state: SpriteState; name: string; fa
 
 export type CardLine = { tone: Tone; text: string; detail?: string; agentId?: string; agent?: AgentFace; links?: CardLink[] }
 
-export type Card = { title: string; role: string; tone: Tone; lines: CardLine[] }
+/** A card: its title, a short state at the header's right (the badge), what it is for, and its lines. */
+export type Card = { title: string; badge?: string; role: string; tone: Tone; lines: CardLine[] }
 
 export const SYMBOL: Record<Tone, string> = { ok: '✔', attention: '◐', error: '✘', neutral: '○' }
 
@@ -94,7 +95,13 @@ function openPrLines(openPrs: readonly OpenPr[], state: CiState | null): CardLin
 /** The CI card: the branch's PR, whether checks run, passed or failed; the other open PRs; the mean time and tips; or what is missing. */
 export function ciCard(state: CiState | null, checkedAt: number, times: readonly ProjectCiTime[] = [], problem: string | null = null, project: string | null = null, openPrs: readonly OpenPr[] = []): Card {
   const card = prCard(state, checkedAt, problem)
-  return { ...card, lines: [...card.lines, ...openPrLines(openPrs, state), ...timeLines(times, project)] }
+  return { ...card, ...(state ? { badge: `PR #${state.pr} · ${ciWord(state)}` } : {}), lines: [...card.lines, ...openPrLines(openPrs, state), ...timeLines(times, project)] }
+}
+
+function ciWord(state: CiState): string {
+  if (state.total === 0) return 'no checks'
+  if (state.failures.length > 0) return 'failed'
+  return state.running > 0 ? 'running' : 'green'
 }
 
 function prCard(state: CiState | null, checkedAt: number, problem: string | null): Card {
@@ -122,7 +129,7 @@ function prCard(state: CiState | null, checkedAt: number, problem: string | null
 export function decisionsCard(decisions: readonly Decision[], problem: string | null): Card {
   const base = { title: 'Pending decisions', role: 'What we still have to decide, with what blocks and what carries a risk.' }
   if (problem) return { ...base, tone: 'attention', lines: [{ tone: 'attention', text: problem }] }
-  if (decisions.length === 0) return { ...base, tone: 'ok', lines: [{ tone: 'ok', text: 'No pending decisions.' }] }
+  if (decisions.length === 0) return { ...base, tone: 'ok', badge: 'none', lines: [{ tone: 'ok', text: 'No pending decisions.' }] }
   const lines = decisions.map<CardLine>(d => {
     const facts = [d.blocks && `Blocks: ${d.blocks}`, d.risk && `Risk: ${d.risk}`].filter(Boolean).join(' · ')
     const marks = [d.blocks && 'BLOCKING', d.risk && 'RISK'].filter(Boolean).join(' + ')
@@ -134,7 +141,7 @@ export function decisionsCard(decisions: readonly Decision[], problem: string | 
     }
   })
   const tone = decisions.some(d => d.blocks) ? 'error' : decisions.some(d => d.risk) ? 'attention' : 'neutral'
-  return { ...base, tone, lines }
+  return { ...base, tone, badge: `${decisions.length} pending`, lines }
 }
 
 /** A bar of the given cells, full in the given proportion. */
@@ -198,7 +205,8 @@ export function agentsCard(agents: readonly AgentRow[], now: number): Card {
       agent: { role: roleOf(a.type), state: stateOf(a.status), name: a.description, facts: agentFacts(a, now) },
     })
   }
-  return { ...base, tone, lines }
+  const atWork = agents.filter(a => !FINISHED.has(a.status)).length
+  return { ...base, tone, badge: atWork > 0 ? `${atWork} at work` : `${finished} finished`, lines }
 }
 
 /** Tokens in few letters: 950, 12k, 1.4M. */
@@ -220,5 +228,5 @@ export function tokensCard(summary: TokensSummary | null): Card {
     { tone: 'neutral', text: `Context: ${shortTokens(summary.context)} · ${summary.meanSteps.toFixed(1)} steps per prompt` },
   ]
   if (summary.tip) lines.push({ tone: 'attention', text: summary.tip, detail: 'the other suggestions are in /concordia-tokens' })
-  return { ...base, tone: summary.tip && tone === 'ok' ? 'attention' : tone, lines }
+  return { ...base, tone: summary.tip && tone === 'ok' ? 'attention' : tone, badge: `last ${shortTokens(summary.last)}`, lines }
 }

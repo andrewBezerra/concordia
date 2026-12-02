@@ -1,5 +1,5 @@
 import { atom, read, update } from 'claude-code'
-import type { EngineInterface, On, Register, RenderInput, Timer } from 'claude-code'
+import type { EngineInterface, On, Register, RenderInput, ThemeKey, Timer } from 'claude-code'
 
 import type { AgentBirth, AgentProgress, AgentRow, BackgroundSession, CiState, ConversationLine, ProjectCiTime, TokensSummary } from '../../types'
 
@@ -276,7 +276,7 @@ function drawAgent($: EngineInterface, e: PaneRender, agentId: string, face: Age
   const { Box, Button, Text } = $.ui.resolve(e)
   const wide = usableColumns(e, inset) >= NARROW_COLUMNS
   return (
-    <Box flexDirection="row" marginTop={1}>
+    <Box flexDirection="row">
       <Box flexShrink={0}>{drawFace($, e, agentId, face, tone, wide)}</Box>
       <Box flexDirection="column" marginLeft={wide ? 2 : 1} flexGrow={1}>
         <Text bold wrap="truncate-end">
@@ -391,6 +391,7 @@ function registerAgents(on: On): void {
         <Text bold>Subagents of this session</Text>
         {list.length === 0 && <Text dimColor>No subagents in this session.</Text>}
         {list.length > 0 && <Text>{`${bar(finished / list.length, WIDE_BAR)} ${finished} of ${list.length} finished`}</Text>}
+        <Box flexDirection="column" rowGap={1} marginTop={list.length > 0 ? 1 : 0}>
         {list.map(a =>
           drawAgent(
             $,
@@ -402,6 +403,7 @@ function registerAgents(on: On): void {
             0,
           ),
         )}
+        </Box>
         <Box marginTop={1}>
           <Text bold>Background sessions</Text>
         </Box>
@@ -679,8 +681,10 @@ const CLOSED_KEY = 'panel-closed-by-user'
 
 const openHintShown = atom({ plugin: 'concordia', key: 'openHintShown' } as const, false)
 
-// The theme's colors, by what they mean.
-const COLOR: Record<Tone, string> = { ok: 'success', attention: 'warning', error: 'error', neutral: 'inactive' }
+// The theme's colors, by what they mean (ThemeKey names, so light and dark themes each pick their own).
+const COLOR: Record<Tone, ThemeKey> = { ok: 'success', attention: 'warning', error: 'error', neutral: 'inactive' }
+// A neutral line reads in the text color; only its mark is dimmed.
+const TEXT: Record<Tone, ThemeKey> = { ...COLOR, neutral: 'text' }
 
 async function autoOpen($: EngineInterface): Promise<void> {
   if ((await $.store.get(CLOSED_KEY)) === true) return
@@ -722,38 +726,52 @@ function registerPane(on: On): void {
       tokensCard(await read($, tokensSummary)),
     ]
 
+    // Every card the same: a rounded border in its state's color; a header with its mark and title, and its badge at the
+    // right; what it is for, dimmed; then its lines, each mark in the state's color, details and links indented under the
+    // text. Agents are rows of sprites, a blank line apart.
     const draw = (c: Card) => (
       <Box flexDirection="column" borderStyle="round" borderColor={COLOR[c.tone]} paddingX={1} marginBottom={1}>
-        <Text>
-          <Text color={COLOR[c.tone]} bold>
-            {SYMBOL[c.tone]} {c.title}
+        <Box flexDirection="row" justifyContent="space-between">
+          <Text wrap="truncate-end">
+            <Text color={COLOR[c.tone]} bold>
+              {SYMBOL[c.tone]}
+            </Text>
+            <Text bold>{` ${c.title}`}</Text>
           </Text>
-        </Text>
+          {c.badge && (
+            <Box flexShrink={0} marginLeft={1}>
+              <Text color="subtle">{c.badge}</Text>
+            </Box>
+          )}
+        </Box>
         <Text dimColor wrap="wrap">
           {c.role}
         </Text>
-        <Box flexDirection="column" marginTop={1}>
+        <Box flexDirection="column" marginTop={1} rowGap={c.lines.some(l => l.agent) ? 1 : 0}>
           {c.lines.map(l =>
             l.agentId && l.agent ? (
               drawAgent($, e, l.agentId, l.agent, l.tone, l.detail, CARD_FRAME)
             ) : (
-            <Box flexDirection="column">
-              <Text color={COLOR[l.tone]} wrap="wrap">
-                {SYMBOL[l.tone]} {l.text}
-              </Text>
-              {l.detail && (
-                <Text dimColor wrap="truncate-end">
-                  {'   '}
-                  {l.detail}
+              <Box flexDirection="column">
+                <Text wrap="wrap">
+                  <Text color={COLOR[l.tone]}>{SYMBOL[l.tone]}</Text>
+                  <Text color={TEXT[l.tone]}>{` ${l.text}`}</Text>
                 </Text>
-              )}
-              {l.links?.map(link => (
-                <Text key={link.href}>
-                  {'   '}
-                  <Link href={link.href}>{link.label}</Link>
-                </Text>
-              ))}
-            </Box>
+                {(Boolean(l.detail) || Boolean(l.links?.length)) && (
+                  <Box flexDirection="column" paddingLeft={2}>
+                    {l.detail && (
+                      <Text dimColor wrap="truncate-end">
+                        {l.detail}
+                      </Text>
+                    )}
+                    {l.links?.map(link => (
+                      <Text key={link.href}>
+                        <Link href={link.href}>{link.label}</Link>
+                      </Text>
+                    ))}
+                  </Box>
+                )}
+              </Box>
             ),
           )}
         </Box>
@@ -763,7 +781,7 @@ function registerPane(on: On): void {
     return (
       <Box flexDirection="column">
         {cards.map(draw)}
-        <Text dimColor wrap="wrap">
+        <Text color="subtle" wrap="wrap">
           Updates by itself. /concordia-ci lists the checks · /concordia-tokens lists the prompts · /concordia-agents opens the full agents view · /concordia-panel reopens this panel.
         </Text>
       </Box>
