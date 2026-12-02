@@ -11,7 +11,8 @@
 // headless with the task prompt, runs the agent's own test suite, puts the original visible tests back,
 // then copies the hidden acceptance tests in and runs both. It also applies the task's source checks.
 // --check-source applies only the source checks to an existing folder, with no AI involved.
-// Results go to benchmark/results/<timestamp>/results.csv and summary.md.
+// Results go to benchmark/results/<timestamp>/results.csv, runs.jsonl (one JSON line per run, the run log of
+// issue #18) and summary.md.
 
 using System.Diagnostics;
 using System.Globalization;
@@ -91,6 +92,7 @@ RunResult RunOne(BenchTask task, Variant variant, int run)
         env["CLAUDE_CONFIG_DIR"] = configDir;
     }
 
+    var startedAt = DateTimeOffset.UtcNow;
     var claude = Shell.Run("claude", claudeArgs, app, TimeSpan.FromMinutes(60), env);
     File.WriteAllText(Path.Combine(work, "claude-output.json"), claude.StdOut);
     var usage = ClaudeUsage.Parse(claude.StdOut);
@@ -101,7 +103,14 @@ RunResult RunOne(BenchTask task, Variant variant, int run)
         score.Hidden.Passed, score.Hidden.Total, score.Visible.Passed, score.Visible.Total, score.Hidden.BuildOk && score.Visible.BuildOk,
         score.OwnSuite.Passed, score.OwnSuite.Total, score.SourceChecksPassed, task.SourceChecks.Count,
         usage.CostUsd, usage.DurationMs / 1000.0, usage.Turns, usage.InputTokens, usage.OutputTokens,
-        usage.CacheReadTokens, usage.CacheWriteTokens, usage.IsError || claude.TimedOut, work);
+        usage.CacheReadTokens, usage.CacheWriteTokens, usage.IsError || claude.TimedOut, work)
+    {
+        Models = usage.Models,
+        Model = options.Model,
+        SessionId = usage.SessionId,
+        TimedOut = claude.TimedOut,
+        StartedAt = startedAt,
+    };
 
     if (!options.Keep && result.Success)
     {
@@ -194,11 +203,32 @@ sealed record RunResult(
     double CostUsd, double DurationSeconds, int Turns, long InputTokens, long OutputTokens,
     long CacheReadTokens, long CacheWriteTokens, bool AgentError, string WorkDir)
 {
+    /// <summary>Tokens per model as reported by Claude Code (<c>modelUsage</c>); subagents on another model show up here.</summary>
+    public IReadOnlyList<ModelUsage> Models { get; init; } = [];
+
+    public string? Model { get; init; }
+    public string? SessionId { get; init; }
+    public bool TimedOut { get; init; }
+    public DateTimeOffset StartedAt { get; init; }
+
+    /// <summary>Every token the run processed: input, output, cache reads and cache writes.</summary>
+    public long TotalTokens => InputTokens + OutputTokens + CacheReadTokens + CacheWriteTokens;
+
+    public string Outcome => TimedOut ? "timeout" : AgentError ? "agent_error" : Success ? "pass" : "fail";
+
     public bool Success => BuildOk && HiddenTotal > 0 && HiddenPassed == HiddenTotal && VisiblePassed == VisibleTotal && SourceChecksPassed == SourceChecksTotal;
+}
+
+sealed record ModelUsage(string Model, long InputTokens, long OutputTokens, long CacheReadTokens, long CacheWriteTokens, double CostUsd)
+{
+    public long Total => InputTokens + OutputTokens + CacheReadTokens + CacheWriteTokens;
 }
 
 sealed record ClaudeUsage(double CostUsd, double DurationMs, int Turns, long InputTokens, long OutputTokens, long CacheReadTokens, long CacheWriteTokens, bool IsError)
 {
+    public IReadOnlyList<ModelUsage> Models { get; init; } = [];
+    public string? SessionId { get; init; }
+
     public static ClaudeUsage Parse(string json)
     {
         try
@@ -210,6 +240,16 @@ sealed record ClaudeUsage(double CostUsd, double DurationMs, int Turns, long Inp
             double Num(JsonElement e, string name) =>
                 e.ValueKind == JsonValueKind.Object && e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetDouble() : 0;
 
+            var models = new List<ModelUsage>();
+            if (r.TryGetProperty("modelUsage", out var mu) && mu.ValueKind == JsonValueKind.Object)
+            {
+                foreach (var m in mu.EnumerateObject())
+                {
+                    models.Add(new ModelUsage(m.Name, (long)Num(m.Value, "inputTokens"), (long)Num(m.Value, "outputTokens"),
+                        (long)Num(m.Value, "cacheReadInputTokens"), (long)Num(m.Value, "cacheCreationInputTokens"), Num(m.Value, "costUSD")));
+                }
+            }
+
             return new ClaudeUsage(
                 Num(r, "total_cost_usd"),
                 Num(r, "duration_ms"),
@@ -218,7 +258,11 @@ sealed record ClaudeUsage(double CostUsd, double DurationMs, int Turns, long Inp
                 (long)Num(usage, "output_tokens"),
                 (long)Num(usage, "cache_read_input_tokens"),
                 (long)Num(usage, "cache_creation_input_tokens"),
-                r.TryGetProperty("is_error", out var err) && err.ValueKind == JsonValueKind.True);
+                r.TryGetProperty("is_error", out var err) && err.ValueKind == JsonValueKind.True)
+            {
+                Models = models,
+                SessionId = r.TryGetProperty("session_id", out var sid) && sid.ValueKind == JsonValueKind.String ? sid.GetString() : null,
+            };
         }
         catch (JsonException)
         {
@@ -425,35 +469,97 @@ static class Paths
     }
 }
 
+/// <summary>
+/// The run log: one JSON line per run. Review rounds and per-agent tokens are not in the headless JSON
+/// output of Claude Code, so they are not recorded; tokens per model (<c>modelUsage</c>) are the finest split it exposes.
+/// </summary>
+static class RunLog
+{
+    public static string Line(RunResult r, CultureInfo inv)
+    {
+        using var stream = new MemoryStream();
+        using (var w = new Utf8JsonWriter(stream))
+        {
+            w.WriteStartObject();
+            w.WriteString("task", r.Task);
+            w.WriteString("size", r.Size);
+            w.WriteString("kind", r.Kind);
+            w.WriteString("variant", r.Variant);
+            w.WriteNumber("run", r.Run);
+            w.WriteString("startedAt", r.StartedAt.ToString("o", inv));
+            if (r.Model is not null) w.WriteString("model", r.Model);
+            if (r.SessionId is not null) w.WriteString("sessionId", r.SessionId);
+            w.WriteString("outcome", r.Outcome);
+            w.WriteBoolean("passed", r.Success);
+            w.WriteNumber("hiddenPassed", r.HiddenPassed);
+            w.WriteNumber("hiddenTotal", r.HiddenTotal);
+            w.WriteNumber("visiblePassed", r.VisiblePassed);
+            w.WriteNumber("visibleTotal", r.VisibleTotal);
+            w.WriteNumber("sourceChecksPassed", r.SourceChecksPassed);
+            w.WriteNumber("sourceChecksTotal", r.SourceChecksTotal);
+            w.WriteNumber("durationSeconds", Math.Round(r.DurationSeconds, 1));
+            w.WriteNumber("turns", r.Turns);
+            w.WriteNumber("costUsd", Math.Round(r.CostUsd, 4));
+            w.WriteStartObject("tokens");
+            w.WriteNumber("input", r.InputTokens);
+            w.WriteNumber("output", r.OutputTokens);
+            w.WriteNumber("cacheRead", r.CacheReadTokens);
+            w.WriteNumber("cacheWrite", r.CacheWriteTokens);
+            w.WriteNumber("total", r.TotalTokens);
+            w.WriteEndObject();
+            w.WriteStartArray("byModel");
+            foreach (var m in r.Models)
+            {
+                w.WriteStartObject();
+                w.WriteString("model", m.Model);
+                w.WriteNumber("input", m.InputTokens);
+                w.WriteNumber("output", m.OutputTokens);
+                w.WriteNumber("cacheRead", m.CacheReadTokens);
+                w.WriteNumber("cacheWrite", m.CacheWriteTokens);
+                w.WriteNumber("total", m.Total);
+                w.WriteNumber("costUsd", Math.Round(m.CostUsd, 4));
+                w.WriteEndObject();
+            }
+
+            w.WriteEndArray();
+            w.WriteEndObject();
+        }
+
+        return Encoding.UTF8.GetString(stream.ToArray());
+    }
+}
+
 static class Report
 {
     public static void Write(string dir, IReadOnlyList<RunResult> rows)
     {
         var inv = CultureInfo.InvariantCulture;
-        var csv = new StringBuilder("task,size,kind,variant,run,success,hidden_passed,hidden_total,visible_passed,visible_total,build_ok,own_suite_passed,own_suite_total,source_checks_passed,source_checks_total,cost_usd,duration_s,turns,input_tokens,output_tokens,cache_read_tokens,cache_write_tokens,agent_error,workdir\n");
+        var csv = new StringBuilder("task,size,kind,variant,run,success,hidden_passed,hidden_total,visible_passed,visible_total,build_ok,own_suite_passed,own_suite_total,source_checks_passed,source_checks_total,cost_usd,duration_s,turns,input_tokens,output_tokens,cache_read_tokens,cache_write_tokens,total_tokens,outcome,models,agent_error,workdir\n");
         foreach (var r in rows)
         {
             csv.AppendLine(string.Join(',',
                 r.Task, r.Size, r.Kind, r.Variant, r.Run, r.Success, r.HiddenPassed, r.HiddenTotal, r.VisiblePassed, r.VisibleTotal, r.BuildOk,
                 r.OwnSuitePassed, r.OwnSuiteTotal, r.SourceChecksPassed, r.SourceChecksTotal,
                 r.CostUsd.ToString("0.0000", inv), r.DurationSeconds.ToString("0.0", inv), r.Turns, r.InputTokens, r.OutputTokens,
-                r.CacheReadTokens, r.CacheWriteTokens, r.AgentError, $"\"{r.WorkDir}\""));
+                r.CacheReadTokens, r.CacheWriteTokens, r.TotalTokens, r.Outcome,
+                $"\"{string.Join(';', r.Models.Select(m => $"{m.Model}={m.Total}"))}\"", r.AgentError, $"\"{r.WorkDir}\""));
         }
 
         File.WriteAllText(Path.Combine(dir, "results.csv"), csv.ToString());
+        File.WriteAllLines(Path.Combine(dir, "runs.jsonl"), rows.Select(r => RunLog.Line(r, inv)));
 
         var md = new StringBuilder("# Benchmark summary\n\n");
         md.AppendLine("Success = every hidden acceptance test, every original pre-existing test and every source check passes. Tests the agent added appear only in the `own_suite` columns of `results.csv` and do not affect success.\n");
-        md.AppendLine("| Size | Variant | Runs | Success rate | Hidden tests passed | Mean cost (USD) | Mean time (s) | Mean turns |");
-        md.AppendLine("| --- | --- | --- | --- | --- | --- | --- | --- |");
+        md.AppendLine("| Size | Variant | Runs | Success rate | Hidden tests passed | Mean cost (USD) | Mean time (s) | Mean turns | Median tokens | Median cost (USD) |");
+        md.AppendLine("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |");
         foreach (var g in rows.GroupBy(r => (r.Size, r.Variant)).OrderBy(g => g.Key.Size).ThenBy(g => g.Key.Variant))
         {
             md.AppendLine(Line(g.Key.Size, g.Key.Variant, g.ToList(), inv));
         }
 
         md.AppendLine("\n## Per task\n");
-        md.AppendLine("| Task | Variant | Runs | Success rate | Hidden tests passed | Mean cost (USD) | Mean time (s) | Mean turns |");
-        md.AppendLine("| --- | --- | --- | --- | --- | --- | --- | --- |");
+        md.AppendLine("| Task | Variant | Runs | Success rate | Hidden tests passed | Mean cost (USD) | Mean time (s) | Mean turns | Median tokens | Median cost (USD) |");
+        md.AppendLine("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |");
         foreach (var g in rows.GroupBy(r => (r.Task, r.Variant)).OrderBy(g => g.Key.Task).ThenBy(g => g.Key.Variant))
         {
             md.AppendLine(Line(g.Key.Task, g.Key.Variant, g.ToList(), inv));
@@ -467,6 +573,14 @@ static class Report
         var success = runs.Count(r => r.Success) * 100.0 / runs.Count;
         var hidden = runs.Sum(r => r.HiddenTotal) == 0 ? 0 : runs.Sum(r => r.HiddenPassed) * 100.0 / runs.Sum(r => r.HiddenTotal);
         return $"| {key} | {variant} | {runs.Count} | {success.ToString("0", inv)}% | {hidden.ToString("0", inv)}% | " +
-               $"{runs.Average(r => r.CostUsd).ToString("0.00", inv)} | {runs.Average(r => r.DurationSeconds).ToString("0", inv)} | {runs.Average(r => r.Turns).ToString("0.0", inv)} |";
+               $"{runs.Average(r => r.CostUsd).ToString("0.00", inv)} | {runs.Average(r => r.DurationSeconds).ToString("0", inv)} | {runs.Average(r => r.Turns).ToString("0.0", inv)} | " +
+               $"{Median(runs.Select(r => (double)r.TotalTokens)).ToString("0", inv)} | {Median(runs.Select(r => r.CostUsd)).ToString("0.00", inv)} |";
+    }
+
+    private static double Median(IEnumerable<double> values)
+    {
+        var sorted = values.Order().ToList();
+        var mid = sorted.Count / 2;
+        return sorted.Count % 2 == 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
     }
 }
