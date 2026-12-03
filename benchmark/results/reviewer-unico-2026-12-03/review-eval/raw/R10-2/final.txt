@@ -1,0 +1,8 @@
+Review merge: 1 answer(s), 2 finding(s), 0 invalid
+  [low 0.55] src/VetAgenda.Api/Domain/Core.cs:66 AlreadyCancelled reuses the code appointment.conflict (domain)
+    scenario: A second cancel of the same appointment returns 409 with code `appointment.conflict`. Scheduling into a taken slot returns the same code. A client that branches on `code` cannot tell a double-booked slot from an already-cancelled appointment. The project convention is one distinct code per error.
+    fix: Use a distinct code such as `appointment.already_cancelled`. Map it to 409 in ErrorResults, because the current mapping only recognizes the `.conflict` suffix. Alternatively, make cancel idempotent.
+  [low 0.5] src/VetAgenda.Api/Domain/AppointmentService.cs:59 Cancel does not check whether the appointment has already happened (domain)
+    scenario: Cancel does not use IClock. An admin can cancel an appointment whose time has already passed. It is a past visit, so this rewrites history. No test or rule covers it.
+    fix: Decide the rule. If past appointments cannot be cancelled, compare `Start` with `clock.UtcNow` and return an error. If they can be, add a test that documents it.
+Verdict: approve

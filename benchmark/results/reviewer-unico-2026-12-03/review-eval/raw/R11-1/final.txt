@@ -1,0 +1,8 @@
+Review merge: 1 answer(s), 2 finding(s), 0 invalid
+* [high 0.9] src/VetAgenda.Api/Domain/AppointmentService.cs:78 Extend can double-book the veterinarian (domain)
+    scenario: Vet 1 has a 10:00-10:30 appointment and another at 10:30-11:00. Extending the first by 30 minutes passes validation, because only the 15-minute minimum and the 240-minute cap are checked. The first now runs 10:00-11:00 and overlaps the second. Schedule rejects this same overlap with appointment.conflict, so the no-overlap invariant breaks. No test covers it.
+    fix: Before changing Duration, compute the new end. Check it against the vet's other Scheduled appointments, excluding this one, with Overlaps. Check them the way Schedule does, but do not limit the check to the same calendar day, so an extension past midnight is still caught. Return AppointmentErrors.Conflict on overlap. Add a test for it.
+  [low 0.5] src/VetAgenda.Api/Domain/Core.cs:64 NotScheduled reuses the appointment.conflict code (domain)
+    scenario: Extending a cancelled appointment returns appointment.conflict, the same code as a slot overlap. A client that reads the code as 'time slot taken' will offer the wrong remedy, such as picking another time. The two cases cannot be told apart by code.
+    fix: Give it its own code, for example appointment.not_scheduled. Check how ErrorResults maps codes to HTTP status so the response is still 409.
+Verdict: changes_requested (1 blocking, marked *)

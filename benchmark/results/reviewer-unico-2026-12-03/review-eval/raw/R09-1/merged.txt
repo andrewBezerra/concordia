@@ -1,0 +1,8 @@
+Review merge: 1 answer(s), 2 finding(s), 0 invalid
+* [high 0.93] src/VetAgenda.Api/Domain/AppointmentService.cs:93 Series is not atomic: earlier occurrences stay booked when a later one fails (general)
+    scenario: ScheduleRecurring calls Schedule(), which does appointments.Add() for each occurrence. The doc comment promises the series is booked as a whole or not at all. Suppose a vet already has an appointment on day 14 and a client posts a 3-appointment series. Occurrences 1 and 2 are saved, occurrence 3 returns a conflict, and the endpoint answers 409. The two saved appointments stay in the repository and block the vet's slots. If the client retries, the first occurrence now conflicts with the one saved earlier. The conflict test only checks the 409 status and never checks that nothing was persisted, so it misses this.
+    fix: Validate all occurrences first (check each against the repository and against the others in the series) and only then Add them. Alternatively, remove the already-created appointments from the repository when a later occurrence fails. Extend the conflict test to assert that no appointments were persisted.
+  [low 0.5] src/VetAgenda.Api/Domain/AppointmentService.cs:88 AddDays can throw for extreme start dates (general)
+    scenario: A request with a Start near DateTimeOffset.MaxValue, for example year 9999, makes AddDays throw ArgumentOutOfRangeException. The endpoint returns a 500 instead of a 400. Schedule() may reject far-future dates, but only after the date has been computed here.
+    fix: Validate FirstStart, or the last occurrence's date, before the loop. Alternatively, catch the overflow and return an Invalid error.
+Verdict: changes_requested (1 blocking, marked *)

@@ -1,0 +1,8 @@
+Review merge: 1 answer(s), 2 finding(s), 0 invalid
+  [medium 0.65] src/VetAgenda.Api/Infrastructure/InMemoryRepositories.cs:40 Lost updates in the workload counter (non-atomic read-modify-write) (general)
+    scenario: Two concurrent POST /appointments for the same veterinarian and day, in different time slots so neither conflicts. Both threads read the same current value, then both write current+minutes. One increment is lost, and BookedMinutes stays under-reported permanently. The tracker is a singleton, so requests really do run in parallel, and ConcurrentDictionary does not make this two-step sequence atomic.
+    fix: Use `_minutes.AddOrUpdate((veterinarianId, day), minutes, (_, current) => current + minutes);`.
+  [low 0.5] src/VetAgenda.Api/Domain/AppointmentService.cs:56 Whole duration is attributed to the start day, so appointments that cross midnight UTC are miscounted (domain)
+    scenario: An appointment starts at 23:30 UTC and lasts 60 minutes. All 60 minutes are counted on day D and none on D+1. The workload endpoint then reports wrong totals for both days. The day is also taken in UTC, so a clinic in another time zone sees a different 'day' from its local one.
+    fix: Split the minutes across the days the interval touches, or document and test that the workload is counted by start day in UTC.
+Verdict: approve

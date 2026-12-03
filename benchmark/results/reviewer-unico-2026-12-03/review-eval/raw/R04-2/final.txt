@@ -1,0 +1,11 @@
+Review merge: 1 answer(s), 3 finding(s), 0 invalid
+* [high 0.97] src/VetAgenda.Api/Infrastructure/AppointmentSearch.cs:41 SQL injection in owner search (security)
+    scenario: GET /appointments/search?owner=' UNION SELECT id,pet_name,owner_name,start_utc FROM appointment-- (or any quote-breaking input) is concatenated straight into the SQL. The caller controls the WHERE clause, so they can change the query and read every row. The endpoint has no authorization, so anyone can reach it.
+    fix: Use a parameter: WHERE owner_name LIKE $owner ESCAPE '\', and bind '%' + EscapeLike(owner) + '%'. Escape %, _ and \ in the input.
+  [medium 0.55] src/VetAgenda.Api/Endpoints/AppointmentEndpoints.cs:46 Search index is separate from the repository and is never updated for other changes (general)
+    scenario: Appointments are indexed only in the POST handler, after service.Schedule has already saved them. If the service or another path creates, cancels or changes an appointment (status changes, cancellation), the SQLite index does not follow. Search then returns stale or missing data, and it also returns cancelled appointments. Search results also carry no status. If Index throws, the appointment is saved but the request fails with a 500.
+    fix: Index inside the service or repository so every write path updates it. Alternatively, search the existing in-memory repository and drop the SQLite dependency.
+  [low 0.5] src/VetAgenda.Api/Infrastructure/AppointmentSearch.cs:47 Date round-trip depends on the current culture, and the search response drops the UTC offset (general)
+    scenario: DateTimeOffset.Parse on the ISO string uses the current culture, and a string without an offset is read in the server's local time zone. Start comes back with the wrong offset or instant on a server that is not set to UTC. This breaks the convention that all times are UTC.
+    fix: Parse with CultureInfo.InvariantCulture and DateTimeStyles.AssumeUniversal | AdjustToUniversal. Alternatively, format start_utc with ToString("O") on a DateTimeOffset kept in UTC.
+Verdict: changes_requested (1 blocking, marked *)

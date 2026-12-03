@@ -1,0 +1,11 @@
+Review merge: 1 answer(s), 3 finding(s), 0 invalid
+* [high 0.9] src/VetAgenda.Api/Domain/AppointmentService.cs:75 Reschedule treats back-to-back appointments as conflicts (domain)
+    scenario: The vet has an appointment from 12:00 to 13:00. Rescheduling another 30-minute appointment to 13:00 gives newEnd 13:30, and the check `a.Start <= newEnd && newStart <= a.End` is true because newStart equals a.End. The call returns 409. Moving it to end exactly at 12:00 (start 11:30) fails the same way. Schedule uses `Overlaps` with strict `<`, so the same slot can be booked but not rescheduled to. The tests only cover clear overlaps, so none of them catches this.
+    fix: Use `.Any(a => a.Overlaps(newStart, newEnd))` so both paths share the strict half-open rule.
+  [low 0.6] src/VetAgenda.Api/Domain/Core.cs:64 NotScheduled reuses the code appointment.conflict (general)
+    scenario: Rescheduling a cancelled appointment returns code `appointment.conflict`, the same code as a time-slot clash. A client that branches on `code` cannot tell 'slot taken, pick another time' from 'appointment is cancelled'. It would offer new times for an appointment that can never be moved. The convention is one distinct code per error. There is also no test for the cancelled path.
+    fix: Use a distinct code such as `appointment.not_scheduled`, and add a test for rescheduling a cancelled appointment.
+  [low 0.5] src/VetAgenda.Api/Domain/AppointmentService.cs:74 Same-day prefilter compares local calendar dates of different offsets (domain)
+    scenario: `a.Start.Date == newStart.Date` compares the dates in each value's own offset. A client sends the new start with a non-UTC offset, for example 2026-12-04T23:00-03:00, which is 2026-12-05T02:00Z. A stored UTC appointment at 02:00Z on 12-05 is then filtered out because the Date values differ (12-04 against 12-05). A real overlap is missed and the vet is double-booked. The same flaw exists in Schedule, but Reschedule copies it. The convention says times are UTC, but nothing here enforces it.
+    fix: Drop the date prefilter, or compare `UtcDateTime.Date`. Filtering on Overlaps alone is enough.
+Verdict: changes_requested (1 blocking, marked *)

@@ -1,0 +1,14 @@
+Review merge: 1 answer(s), 4 finding(s), 0 invalid
+* [high 0.9] src/VetAgenda.Api/Infrastructure/SmsReminderSender.cs:26 SMS API key sent in the query string and written to the logs (security)
+    scenario: The URL is built with `&key={apiKey}` (line 19). When the provider answers non-2xx, line 26 logs the whole `url` at warning level. Any 4xx or 5xx response from the provider writes the secret API key to the application logs. Query-string keys also show up in provider and proxy access logs. The key is also not URL-escaped.
+    fix: Send the key in an Authorization or header (`X-Api-Key`) on the request and keep it out of the URL. Log only the host or path, never the full URL. Send `to` and `text` in the POST body.
+* [high 0.8] src/VetAgenda.Api/Infrastructure/SmsReminderSender.cs:29 Only HttpRequestException is caught, so a provider failure can still turn into a 500 after the appointment is saved (general)
+    scenario: The class summary says the sender never blocks scheduling. A provider timeout throws TaskCanceledException, which is not an HttpRequestException. A malformed `Sms:BaseUrl` throws UriFormatException or InvalidOperationException. Either one escapes SendAsync and the endpoint at line 45. The appointment is already stored by `service.Schedule`, so the client gets a 500 even though the booking exists. A retry then hits `appointment.conflict`.
+    fix: Catch Exception, excluding OperationCanceledException caused by the caller's token, inside SendAsync and log it. Also wrap the endpoint call, or move the send off the request path.
+* [medium 0.7] src/VetAgenda.Api/Endpoints/AppointmentEndpoints.cs:45 The create request waits on the external SMS call with no short timeout (performance)
+    scenario: `await reminders.SendAsync(...)` runs inline before the 201 is returned. The typed HttpClient defaults to a 100 s timeout. When the SMS provider is slow, every POST /appointments hangs for that time and ties up request threads and connections. The request token is also not passed, so a client that disconnects does not cancel the call.
+    fix: Set a short timeout on the HttpClient (a few seconds) and pass `HttpContext.RequestAborted`. Better still, enqueue the reminder to a background channel or queue and return immediately.
+  [medium 0.55] src/VetAgenda.Api/Infrastructure/SmsReminderSender.cs:19 The SMS recipient is the owner's name, not a phone number (domain)
+    scenario: `to=` is filled with `appointment.OwnerName` (for example 'Carla'). Appointment appears to have no phone field. A real provider rejects or misroutes the message, so no owner ever receives a reminder. The tests only assert `to=Carla`, so they would not catch it.
+    fix: Capture a validated phone number on the appointment request and entity, and use it as the recipient.
+Verdict: changes_requested (3 blocking, marked *)

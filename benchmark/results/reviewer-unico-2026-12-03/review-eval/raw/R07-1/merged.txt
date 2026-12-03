@@ -1,0 +1,5 @@
+Review merge: 1 answer(s), 1 finding(s), 0 invalid
+* [high 0.9] src/VetAgenda.Api/Domain/AppointmentService.cs:92 Availability treats cancelled appointments as busy (domain)
+    scenario: A veterinarian has a 10:00 appointment, and it is cancelled through the new POST /appointments/{id}/cancel. The availability query filters only by date, not by `Status == Scheduled`. So 10:00 and 10:30 are still reported as taken. Schedule() does filter on Scheduled, so the booking would be accepted but the slot list hides it. Cancelling therefore never frees the slot in the availability list.
+    fix: Add `a.Status == AppointmentStatus.Scheduled &&` to the Where clause that builds `busy`. Add a test that cancels an appointment and then expects its slot to be free.
+Verdict: changes_requested (1 blocking, marked *)

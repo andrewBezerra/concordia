@@ -1,0 +1,8 @@
+Review merge: 1 answer(s), 2 finding(s), 0 invalid
+  [medium 0.5] src/VetAgenda.Api/Endpoints/AppointmentEndpoints.cs:45 Unauthenticated listing of any owner's appointments by name (security)
+    scenario: Anyone can call GET /appointments?owner=<name> and get every appointment for that name. The response includes pet names, owner names and times. Owner names are guessable, so personal data can be enumerated. Before this change an appointment could only be read by its unguessable GUID.
+    fix: Require authentication and authorization for this endpoint, or limit it to the caller's own data. If the API is meant to be open, confirm that exposure is intended.
+  [low 0.6] src/VetAgenda.Api/Domain/AppointmentService.cs:74 Integer overflow in the page offset returns the first page (general)
+    scenario: GET /appointments?owner=Carla&page=2147483647&pageSize=50 computes (page-1)*pageSize in unchecked int arithmetic. The product wraps to -100. Skip(-100) skips nothing, so the first page comes back for a page far past the end instead of an empty page.
+    fix: Compute the offset as (long)(page - 1) * pageSize, or cap page. If the offset is at least all.Count, return an empty list.
+Verdict: approve
