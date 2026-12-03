@@ -82,8 +82,17 @@ of failed runs are kept in the system temp folder for inspection.
 `passed`, hidden, visible and source-check counts, `durationSeconds`, `turns`, `costUsd`, `tokens`
 (`input`, `output`, `cacheRead`, `cacheWrite`, `total`) and `byModel` (the same split per model, from
 Claude Code's `modelUsage`, so subagents on another model show up). `results.csv` has the same totals in
-`total_tokens`, `outcome` and `models`. Review rounds and tokens per agent are not in the headless output
-of Claude Code, so they are not recorded. This is the benchmark's slice of the run log in issue #18.
+`total_tokens`, `outcome` and `models`. Review rounds are not in the headless output of Claude Code, so they are
+not recorded; tokens per agent are, with `--roles` (next paragraph). This is the benchmark's slice of the run log in issue #18.
+
+**Tokens per role (`--roles`).** Runs `claude -p --output-format stream-json --verbose` and adds to each `runs.jsonl`
+line `roles` (one entry per role: `main` or the subagent type, such as `concordia:planner`, with `input`, `output`,
+`cacheRead`, `cacheWrite`, `total`, `costUsdEstimated` and `tools`: calls and result bytes per tool name) and
+`roleCheck` (the role sum against `modelUsage`: `totalGapPercent`, `maxGapPercent`). The raw stream and the session
+transcripts of the run are kept in `raw/<task>-<variant>-<run>/`. The stream alone is not enough: it carries no
+subagent messages and its main-session output counts are placeholders, so the usage comes from the transcripts Claude
+Code writes under `<config dir>/projects/` (a run with an isolated config dir reads that dir). Role cost is an
+allocation of each model's reported cost by price-weighted tokens, not a measurement.
 
 **Cost and safety.** Each run is a full agent session. A complete run (5 tasks × 3 variants × 3 runs)
 is 45 sessions. Runs use `--permission-mode bypassPermissions` inside throwaway copies, so run the

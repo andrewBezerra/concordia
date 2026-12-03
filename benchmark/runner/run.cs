@@ -1,12 +1,14 @@
 #:property PublishAot=false
 #:property Nullable=enable
+#:include RoleUsage.cs
 
 // Concordia benchmark runner (.NET 10 file-based app).
 //
 //   dotnet run benchmark/runner/run.cs -- [--variants baseline,concordia] [--tasks S01,L01] [--runs 3]
 //                                         [--model <model>] [--shared-config] [--keep]
-//                                         [--claude-args "--setting-sources project,local"]
+//                                         [--claude-args "--setting-sources project,local"] [--roles]
 //   dotnet run benchmark/runner/run.cs -- --check-source <app folder> --tasks L01
+//   dotnet run benchmark/runner/run.cs -- --roles-table <runs.jsonl>...   (table of a --roles run, to stdout)
 //
 // For every task x variant x run it copies benchmark/app into a fresh git repository, runs Claude Code
 // headless with the task prompt, runs the agent's own test suite, puts the original visible tests back,
@@ -23,6 +25,13 @@ using System.Text.RegularExpressions;
 using System.Xml.Linq;
 
 var options = Options.Parse(args);
+if (args.Contains("--roles-table"))
+{
+    // No AI and no benchmark folder needed: renders the per-role table from the runs.jsonl files that follow the flag.
+    Console.Write(RoleTable.Render(args.SkipWhile(a => a != "--roles-table").Skip(1).SelectMany(File.ReadAllLines)));
+    return 0;
+}
+
 var bench = Paths.FindBenchmarkDir();
 var repoRoot = Path.GetFullPath(Path.Combine(bench, ".."));
 var variants = Variant.LoadAll(Path.Combine(bench, "variants.json"), repoRoot)
@@ -81,7 +90,8 @@ RunResult RunOne(BenchTask task, Variant variant, int run)
     Shell.Run("git", ["-c", "user.name=bench", "-c", "user.email=bench@localhost", "commit", "-q", "-m", "base"], app);
 
     var prompt = variant.PromptFor(task.Kind, File.ReadAllText(task.PromptPath));
-    var claudeArgs = new List<string> { "-p", prompt, "--output-format", "json", "--permission-mode", "bypassPermissions" };
+    var claudeArgs = new List<string> { "-p", prompt, "--output-format", options.Roles ? "stream-json" : "json", "--permission-mode", "bypassPermissions" };
+    if (options.Roles) claudeArgs.Add("--verbose");
     claudeArgs.AddRange(variant.Args);
     if (options.Model is not null) claudeArgs.AddRange(["--model", options.Model]);
     if (options.ClaudeArgs is not null) claudeArgs.AddRange(options.ClaudeArgs);
@@ -96,8 +106,22 @@ RunResult RunOne(BenchTask task, Variant variant, int run)
 
     var startedAt = DateTimeOffset.UtcNow;
     var claude = Shell.Run("claude", claudeArgs, app, TimeSpan.FromMinutes(60), env);
-    File.WriteAllText(Path.Combine(work, "claude-output.json"), claude.StdOut);
-    var usage = ClaudeUsage.Parse(claude.StdOut);
+    File.WriteAllText(Path.Combine(work, options.Roles ? "claude-stream.jsonl" : "claude-output.json"), claude.StdOut);
+    var streamLines = options.Roles ? claude.StdOut.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries) : [];
+    var usage = ClaudeUsage.Parse(options.Roles ? RoleBreakdown.ResultLine(streamLines) ?? string.Empty : claude.StdOut);
+
+    RoleReport? roles = null;
+    if (options.Roles)
+    {
+        var sessionId = usage.SessionId ?? RoleBreakdown.SessionId(streamLines);
+        var configDir = env.TryGetValue("CLAUDE_CONFIG_DIR", out var c) ? c
+            : Environment.GetEnvironmentVariable("CLAUDE_CONFIG_DIR") is { Length: > 0 } fromEnv ? fromEnv
+            : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".claude");
+        var transcripts = sessionId is null ? [] : RoleBreakdown.ReadTranscripts(configDir, sessionId);
+        roles = RoleBreakdown.Build(transcripts, usage.Models);
+        SaveRaw(Path.Combine(resultsDir, "raw", $"{task.Id}-{variant.Name}-{run}"), claude.StdOut, transcripts);
+        Console.WriteLine($"   roles: {string.Join(", ", roles.Roles.Select(r => $"{r.Role} {r.Tokens.Total:N0}"))} · gap {roles.Check.TotalGapPercent:0.00}% (max {roles.Check.MaxGapPercent:0.00}%)");
+    }
 
     var score = Scoring.Score(bench, task, app, work);
 
@@ -112,6 +136,7 @@ RunResult RunOne(BenchTask task, Variant variant, int run)
         SessionId = usage.SessionId,
         TimedOut = claude.TimedOut,
         StartedAt = startedAt,
+        Roles = roles,
     };
 
     if (!options.Keep && result.Success)
@@ -122,7 +147,18 @@ RunResult RunOne(BenchTask task, Variant variant, int run)
     return result;
 }
 
-sealed record Options(string[]? Variants, string[]? Tasks, int Runs, string? Model, bool SharedConfig, bool Keep, string? CheckSource, string[]? ClaudeArgs)
+static void SaveRaw(string dir, string stream, IReadOnlyList<TranscriptInput> transcripts)
+{
+    Directory.CreateDirectory(dir);
+    File.WriteAllText(Path.Combine(dir, "stream.jsonl"), stream);
+    var i = 0;
+    foreach (var t in transcripts)
+    {
+        File.WriteAllLines(Path.Combine(dir, $"transcript-{i++:00}-{t.Role.Replace(':', '_')}.jsonl"), t.Lines);
+    }
+}
+
+sealed record Options(string[]? Variants, string[]? Tasks, int Runs, string? Model, bool SharedConfig, bool Keep, string? CheckSource, string[]? ClaudeArgs, bool Roles)
 {
     public static Options Parse(string[] args)
     {
@@ -142,7 +178,8 @@ sealed record Options(string[]? Variants, string[]? Tasks, int Runs, string? Mod
             args.Contains("--shared-config"),
             args.Contains("--keep"),
             Value("--check-source"),
-            Value("--claude-args")?.Split(' ', StringSplitOptions.RemoveEmptyEntries));
+            Value("--claude-args")?.Split(' ', StringSplitOptions.RemoveEmptyEntries),
+            args.Contains("--roles"));
     }
 }
 
@@ -214,17 +251,15 @@ sealed record RunResult(
     public bool TimedOut { get; init; }
     public DateTimeOffset StartedAt { get; init; }
 
+    /// <summary>Per-role split of the run's tokens; only with --roles.</summary>
+    public RoleReport? Roles { get; init; }
+
     /// <summary>Every token the run processed: input, output, cache reads and cache writes.</summary>
     public long TotalTokens => InputTokens + OutputTokens + CacheReadTokens + CacheWriteTokens;
 
     public string Outcome => TimedOut ? "timeout" : AgentError ? "agent_error" : Success ? "pass" : "fail";
 
     public bool Success => BuildOk && HiddenTotal > 0 && HiddenPassed == HiddenTotal && VisiblePassed == VisibleTotal && SourceChecksPassed == SourceChecksTotal;
-}
-
-sealed record ModelUsage(string Model, long InputTokens, long OutputTokens, long CacheReadTokens, long CacheWriteTokens, double CostUsd)
-{
-    public long Total => InputTokens + OutputTokens + CacheReadTokens + CacheWriteTokens;
 }
 
 sealed record ClaudeUsage(double CostUsd, double DurationMs, int Turns, long InputTokens, long OutputTokens, long CacheReadTokens, long CacheWriteTokens, bool IsError)
@@ -474,8 +509,8 @@ static class Paths
 }
 
 /// <summary>
-/// The run log: one JSON line per run. Review rounds and per-agent tokens are not in the headless JSON
-/// output of Claude Code, so they are not recorded; tokens per model (<c>modelUsage</c>) are the finest split it exposes.
+/// The run log: one JSON line per run. The headless JSON output has no per-agent tokens, so by default the finest split
+/// is tokens per model (<c>modelUsage</c>); with <c>--roles</c> the line also carries per-role usage read from the session transcripts.
 /// </summary>
 static class RunLog
 {
@@ -526,10 +561,53 @@ static class RunLog
             }
 
             w.WriteEndArray();
+            if (r.Roles is { } report) WriteRoles(w, report);
             w.WriteEndObject();
         }
 
         return Encoding.UTF8.GetString(stream.ToArray());
+    }
+
+    /// <summary>
+    /// Per-role usage (<c>--roles</c>). Role cost is an allocation of each model's reported cost by
+    /// price-weighted tokens; <c>roleCheck</c> compares the role sums with <c>modelUsage</c>.
+    /// </summary>
+    private static void WriteRoles(Utf8JsonWriter w, RoleReport report)
+    {
+        w.WriteStartArray("roles");
+        foreach (var role in report.Roles)
+        {
+            var t = role.Tokens;
+            w.WriteStartObject();
+            w.WriteString("role", role.Role);
+            w.WriteNumber("agents", role.Agents);
+            w.WriteNumber("messages", role.Messages);
+            w.WriteNumber("input", t.Input);
+            w.WriteNumber("output", t.Output);
+            w.WriteNumber("cacheRead", t.CacheRead);
+            w.WriteNumber("cacheWrite", t.CacheWrite);
+            w.WriteNumber("total", t.Total);
+            w.WriteNumber("costUsdEstimated", Math.Round(role.CostUsd, 4));
+            w.WriteStartObject("tools");
+            foreach (var (name, stat) in role.Tools.OrderByDescending(x => x.Value.ResultBytes))
+            {
+                w.WriteStartObject(name);
+                w.WriteNumber("calls", stat.Calls);
+                w.WriteNumber("resultBytes", stat.ResultBytes);
+                w.WriteEndObject();
+            }
+
+            w.WriteEndObject();
+            w.WriteEndObject();
+        }
+
+        w.WriteEndArray();
+        w.WriteStartObject("roleCheck");
+        w.WriteNumber("roleTotal", report.Check.RoleTotal);
+        w.WriteNumber("modelUsageTotal", report.Check.ModelUsageTotal);
+        w.WriteNumber("totalGapPercent", Math.Round(report.Check.TotalGapPercent, 3));
+        w.WriteNumber("maxGapPercent", Math.Round(report.Check.MaxGapPercent, 3));
+        w.WriteEndObject();
     }
 }
 
