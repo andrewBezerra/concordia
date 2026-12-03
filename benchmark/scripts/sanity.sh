@@ -41,6 +41,30 @@ for task in "$bench"/tasks/*/; do
   fi
 done
 
+# A task with a reference solution (tasks/<id>/reference/src, laid over the base app's src) must pass
+# every hidden test and every visible test with it: this proves the hidden tests can be satisfied.
+for task in "$bench"/tasks/*/; do
+  [ -d "$task/reference/src" ] || continue
+  id="$(basename "$task" | cut -d- -f1)"
+  echo "== $id: the reference solution must pass every hidden and visible test"
+
+  dir="$work/$id-ref"
+  cp -r "$bench/app" "$dir"
+  rm -rf "$dir"/src/*/bin "$dir"/src/*/obj "$dir"/tests/*/bin "$dir"/tests/*/obj
+  cp -r "$task/reference/src/." "$dir/src/"
+  mkdir -p "$dir/tests/VetAgenda.Tests/Hidden/$id"
+  cp "$bench/tasks/_shared/"*.cs "$dir/tests/VetAgenda.Tests/Hidden/"
+  cp "$task/hidden/"*.cs "$dir/tests/VetAgenda.Tests/Hidden/$id/"
+
+  if dotnet test "$dir" --nologo -v q >"$work/$id-ref.log" 2>&1; then
+    echo "   ok: $(grep -Eo 'Passed: *[0-9]+|Aprovado: *[0-9]+' "$work/$id-ref.log" | head -1)"
+  else
+    echo "   FAIL: the reference solution does not pass"
+    tail -30 "$work/$id-ref.log"
+    status=1
+  fi
+done
+
 # Runs the runner's source checks for task $2 on folder $3; $1 says whether they must pass or fail.
 check_source() {
   local expected="$1" task="$2" dir="$3" actual=fail
