@@ -72,6 +72,14 @@ otherwise pick the smaller one. Process that is heavier than the task wastes the
 6. If the output lists `escalate` entries, run **only** those extra lenses, at most 3 lenses in total, and merge again.
 7. After fixes, run at most two more review rounds. Then stop and report what is left.
 
+## Briefing a subagent
+
+Every brief to a Concordia subagent (test-author, planner, reviewer) has: the goal, the acceptance
+criteria, the file paths to read, the constraints, and the answer format you expect. Never paste the
+session history, file contents or diffs: give paths and let the agent read them. At most 400 words
+(the pre-tool hook blocks longer ones), shorter when that suffices. If the task does not fit, split it
+into smaller subagent tasks.
+
 ## 4. Rules
 
 - Respect protected paths. If the pre-tool hook blocks an edit, create a new file (for example a new migration) or ask the user.

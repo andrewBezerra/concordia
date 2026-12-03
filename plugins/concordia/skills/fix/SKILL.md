@@ -21,7 +21,7 @@ The helper CLI path is in the session context as "Concordia helper". If the cont
    make it pass.
 4. **Risk check.** Run `"<Concordia helper>" review-pack`. If it selects any lens, delegate to one
    **reviewer** subagent with the pack path and those lenses. Address findings with
-   confidence ≥ 0.7.
+   confidence ≥ 0.7. Brief it as the feature skill's "Briefing a subagent" says (≤ 400 words).
 5. **Finish.** The gate builds and runs every test.
 
 Report. The gate runs after it, so you have not seen its result for it. State only what you ran

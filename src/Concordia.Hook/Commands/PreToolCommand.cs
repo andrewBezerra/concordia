@@ -12,8 +12,13 @@ internal static class PreToolCommand
 {
     public const int Block = 2;
 
+    /// <summary>The most words a brief to a Concordia subagent may have.</summary>
+    public const int MaxSubagentPromptWords = 400;
+
     public static int Run(HookInput input, TextWriter stderr)
     {
+        if (input.ToolName is "Agent" or "Task") return CheckSubagentBrief(input.ToolInput, stderr);
+
         if (input.ToolInput?.Command is { } command) return Refuse(GateInputGuard.CheckCommand(command, input.WorkingDirectory), stderr);
 
         var target = input.ToolInput?.TargetPath;
@@ -40,6 +45,20 @@ internal static class PreToolCommand
             $"Concordia: '{relative}' is protected by the rule '{rule}' in concordia.json, and it is already committed. " +
             "Do not edit it (for example, an applied EF Core migration). Create a new file instead, " +
             "or ask the user to change the rule.");
+        return Block;
+    }
+
+    private static int CheckSubagentBrief(ToolInput? tool, TextWriter stderr)
+    {
+        if (tool?.SubagentType is not { } type || !type.StartsWith("concordia:", StringComparison.Ordinal)) return 0;
+        if (string.IsNullOrWhiteSpace(tool.Prompt)) return 0;
+
+        var words = tool.Prompt.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Length;
+        if (words <= MaxSubagentPromptWords) return 0;
+
+        stderr.WriteLine(
+            $"Concordia: the brief is {words} words; cut it to {MaxSubagentPromptWords} " +
+            "(file paths instead of contents or diffs, no session history) or split the task into smaller subagent tasks.");
         return Block;
     }
 
