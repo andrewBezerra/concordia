@@ -21,6 +21,7 @@
     <!-- The benchmark runner's per-role accounting, shared with benchmark/runner/run.cs through #:include. -->
     <Compile Include="..\..\benchmark\runner\RoleUsage.cs" Link="Runner\RoleUsage.cs" />
     <Compile Include="..\..\benchmark\runner\StageUsage.cs" Link="Runner\StageUsage.cs" />
+    <Compile Include="..\..\benchmark\runner\ReviewEval.cs" Link="Runner\ReviewEval.cs" />
     <None Include="Fixtures\**" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 

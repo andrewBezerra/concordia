@@ -1,0 +1,128 @@
+diff --git a/src/VetAgenda.Api/Domain/AppointmentService.cs b/src/VetAgenda.Api/Domain/AppointmentService.cs
+index 2841bc9..25839db 100644
+--- a/src/VetAgenda.Api/Domain/AppointmentService.cs
++++ b/src/VetAgenda.Api/Domain/AppointmentService.cs
+@@ -7,7 +7,7 @@ public sealed record ScheduleAppointment(
+     DateTimeOffset Start,
+     int DurationMinutes);
+ 
+-public sealed class AppointmentService(IAppointmentRepository appointments, IVeterinarianRepository veterinarians)
++public sealed class AppointmentService(IAppointmentRepository appointments, IVeterinarianRepository veterinarians, IWorkloadTracker workload)
+ {
+     public Result<Appointment> Schedule(ScheduleAppointment request)
+     {
+@@ -53,6 +53,7 @@ public sealed class AppointmentService(IAppointmentRepository appointments, IVet
+         };
+ 
+         appointments.Add(appointment);
++        workload.Add(request.VeterinarianId, DateOnly.FromDateTime(start.UtcDateTime), request.DurationMinutes);
+         return Result<Appointment>.Success(appointment);
+     }
+ }
+diff --git a/src/VetAgenda.Api/Domain/Core.cs b/src/VetAgenda.Api/Domain/Core.cs
+index d766ea4..d36422d 100644
+--- a/src/VetAgenda.Api/Domain/Core.cs
++++ b/src/VetAgenda.Api/Domain/Core.cs
+@@ -49,6 +49,13 @@ public interface IVeterinarianRepository
+     IReadOnlyList<Veterinarian> List();
+ }
+ 
++public interface IWorkloadTracker
++{
++    int BookedMinutes(int veterinarianId, DateOnly day);
++
++    void Add(int veterinarianId, DateOnly day, int minutes);
++}
++
+ public static class AppointmentErrors
+ {
+     public static readonly DomainError Conflict =
+diff --git a/src/VetAgenda.Api/Endpoints/VeterinarianEndpoints.cs b/src/VetAgenda.Api/Endpoints/VeterinarianEndpoints.cs
+index 73f5709..5f80870 100644
+--- a/src/VetAgenda.Api/Endpoints/VeterinarianEndpoints.cs
++++ b/src/VetAgenda.Api/Endpoints/VeterinarianEndpoints.cs
+@@ -11,6 +11,11 @@ public static class VeterinarianEndpoints
+         app.MapGet("/veterinarians/{id:int}", (int id, IVeterinarianRepository repository) =>
+             repository.Find(id) is { } veterinarian ? Results.Ok(veterinarian) : Results.NotFound());
+ 
++        app.MapGet("/veterinarians/{id:int}/workload", (int id, DateOnly date, IVeterinarianRepository repository, IWorkloadTracker workload) =>
++            repository.Find(id) is null
++                ? Results.NotFound()
++                : Results.Ok(new { veterinarianId = id, date, bookedMinutes = workload.BookedMinutes(id, date) }));
++
+         return app;
+     }
+ }
+diff --git a/src/VetAgenda.Api/Infrastructure/InMemoryRepositories.cs b/src/VetAgenda.Api/Infrastructure/InMemoryRepositories.cs
+index 482fa94..e68f82b 100644
+--- a/src/VetAgenda.Api/Infrastructure/InMemoryRepositories.cs
++++ b/src/VetAgenda.Api/Infrastructure/InMemoryRepositories.cs
+@@ -27,3 +27,16 @@ public sealed class InMemoryVeterinarianRepository : IVeterinarianRepository
+ 
+     public IReadOnlyList<Veterinarian> List() => Seed;
+ }
++
++public sealed class InMemoryWorkloadTracker : IWorkloadTracker
++{
++    private readonly ConcurrentDictionary<(int VeterinarianId, DateOnly Day), int> _minutes = new();
++
++    public int BookedMinutes(int veterinarianId, DateOnly day) => _minutes.GetValueOrDefault((veterinarianId, day));
++
++    public void Add(int veterinarianId, DateOnly day, int minutes)
++    {
++        var current = _minutes.GetValueOrDefault((veterinarianId, day));
++        _minutes[(veterinarianId, day)] = current + minutes;
++    }
++}
+diff --git a/src/VetAgenda.Api/Program.cs b/src/VetAgenda.Api/Program.cs
+index c551147..b07fd4b 100644
+--- a/src/VetAgenda.Api/Program.cs
++++ b/src/VetAgenda.Api/Program.cs
+@@ -11,6 +11,7 @@ builder.Services.ConfigureHttpJsonOptions(options =>
+ builder.Services.AddSingleton<IClock, SystemClock>();
+ builder.Services.AddSingleton<IVeterinarianRepository, InMemoryVeterinarianRepository>();
+ builder.Services.AddSingleton<IAppointmentRepository, InMemoryAppointmentRepository>();
++builder.Services.AddSingleton<IWorkloadTracker, InMemoryWorkloadTracker>();
+ builder.Services.AddScoped<AppointmentService>();
+ 
+ var app = builder.Build();
+diff --git a/tests/VetAgenda.Tests/AppointmentApiTests.cs b/tests/VetAgenda.Tests/AppointmentApiTests.cs
+index 43a847a..19d7a7a 100644
+--- a/tests/VetAgenda.Tests/AppointmentApiTests.cs
++++ b/tests/VetAgenda.Tests/AppointmentApiTests.cs
+@@ -98,4 +98,35 @@ public sealed class AppointmentApiTests : IDisposable
+ 
+         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+     }
++
++    [Fact]
++    public async Task Workload_sums_the_minutes_booked_on_the_day()
++    {
++        await _app.ScheduleAsync(1, Tomorrow10, 30);
++        await _app.ScheduleAsync(1, Tomorrow10.AddHours(2), 45);
++        await _app.ScheduleAsync(2, Tomorrow10, 60);
++
++        var response = await _app.Client.GetAsync("/veterinarians/1/workload?date=2026-03-03");
++
++        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
++        var body = await response.Content.ReadFromJsonAsync<JsonElement>();
++        Assert.Equal(75, body.GetProperty("bookedMinutes").GetInt32());
++    }
++
++    [Fact]
++    public async Task Workload_of_a_day_without_appointments_is_zero()
++    {
++        var response = await _app.Client.GetAsync("/veterinarians/1/workload?date=2026-03-10");
++
++        var body = await response.Content.ReadFromJsonAsync<JsonElement>();
++        Assert.Equal(0, body.GetProperty("bookedMinutes").GetInt32());
++    }
++
++    [Fact]
++    public async Task Workload_of_an_unknown_veterinarian_returns_404()
++    {
++        var response = await _app.Client.GetAsync("/veterinarians/99/workload?date=2026-03-03");
++
++        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
++    }
+ }

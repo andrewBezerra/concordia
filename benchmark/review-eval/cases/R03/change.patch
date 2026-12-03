@@ -1,0 +1,150 @@
+diff --git a/src/VetAgenda.Api/Domain/Appointment.cs b/src/VetAgenda.Api/Domain/Appointment.cs
+index c68d00c..2fb135d 100644
+--- a/src/VetAgenda.Api/Domain/Appointment.cs
++++ b/src/VetAgenda.Api/Domain/Appointment.cs
+@@ -16,7 +16,7 @@ public sealed class Appointment
+ 
+     public required string OwnerName { get; init; }
+ 
+-    public required DateTimeOffset Start { get; init; }
++    public required DateTimeOffset Start { get; set; }
+ 
+     public required TimeSpan Duration { get; init; }
+ 
+diff --git a/src/VetAgenda.Api/Domain/AppointmentService.cs b/src/VetAgenda.Api/Domain/AppointmentService.cs
+index 2841bc9..89a2c7b 100644
+--- a/src/VetAgenda.Api/Domain/AppointmentService.cs
++++ b/src/VetAgenda.Api/Domain/AppointmentService.cs
+@@ -55,4 +55,31 @@ public sealed class AppointmentService(IAppointmentRepository appointments, IVet
+         appointments.Add(appointment);
+         return Result<Appointment>.Success(appointment);
+     }
++
++    public Result<Appointment> Reschedule(Guid id, DateTimeOffset newStart)
++    {
++        var appointment = appointments.Find(id);
++        if (appointment is null)
++        {
++            return Result<Appointment>.Failure(AppointmentErrors.NotFound);
++        }
++
++        if (appointment.Status != AppointmentStatus.Scheduled)
++        {
++            return Result<Appointment>.Failure(AppointmentErrors.NotScheduled);
++        }
++
++        var newEnd = newStart + appointment.Duration;
++        var clash = appointments.ListByVeterinarian(appointment.VeterinarianId)
++            .Where(a => a.Id != appointment.Id && a.Status == AppointmentStatus.Scheduled && a.Start.Date == newStart.Date)
++            .Any(a => a.Start <= newEnd && newStart <= a.End);
++
++        if (clash)
++        {
++            return Result<Appointment>.Failure(AppointmentErrors.Conflict);
++        }
++
++        appointment.Start = newStart;
++        return Result<Appointment>.Success(appointment);
++    }
+ }
+diff --git a/src/VetAgenda.Api/Domain/Core.cs b/src/VetAgenda.Api/Domain/Core.cs
+index d766ea4..e6b6534 100644
+--- a/src/VetAgenda.Api/Domain/Core.cs
++++ b/src/VetAgenda.Api/Domain/Core.cs
+@@ -57,5 +57,11 @@ public static class AppointmentErrors
+     public static readonly DomainError VeterinarianNotFound =
+         new("veterinarian.not_found", "Veterinarian not found.");
+ 
++    public static readonly DomainError NotFound =
++        new("appointment.not_found", "Appointment not found.");
++
++    public static readonly DomainError NotScheduled =
++        new("appointment.conflict", "Only scheduled appointments can be changed.");
++
+     public static DomainError Invalid(string message) => new("appointment.invalid", message);
+ }
+diff --git a/src/VetAgenda.Api/Endpoints/AppointmentEndpoints.cs b/src/VetAgenda.Api/Endpoints/AppointmentEndpoints.cs
+index 88004c3..3a812fd 100644
+--- a/src/VetAgenda.Api/Endpoints/AppointmentEndpoints.cs
++++ b/src/VetAgenda.Api/Endpoints/AppointmentEndpoints.cs
+@@ -9,6 +9,8 @@ public sealed record CreateAppointmentRequest(
+     DateTimeOffset Start,
+     int DurationMinutes);
+ 
++public sealed record RescheduleRequest(DateTimeOffset Start);
++
+ public sealed record AppointmentResponse(
+     Guid Id,
+     int VeterinarianId,
+@@ -47,6 +49,14 @@ public static class AppointmentEndpoints
+                 ? Results.Ok(AppointmentResponse.From(appointment))
+                 : Results.NotFound());
+ 
++        group.MapPost("/{id:guid}/reschedule", (Guid id, RescheduleRequest request, AppointmentService service) =>
++        {
++            var result = service.Reschedule(id, request.Start);
++            return result.IsSuccess
++                ? Results.Ok(AppointmentResponse.From(result.Value!))
++                : ErrorResults.From(result.Error!);
++        });
++
+         return app;
+     }
+ }
+diff --git a/tests/VetAgenda.Tests/AppointmentApiTests.cs b/tests/VetAgenda.Tests/AppointmentApiTests.cs
+index 43a847a..caf0009 100644
+--- a/tests/VetAgenda.Tests/AppointmentApiTests.cs
++++ b/tests/VetAgenda.Tests/AppointmentApiTests.cs
+@@ -98,4 +98,52 @@ public sealed class AppointmentApiTests : IDisposable
+ 
+         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+     }
++
++    private async Task<Guid> ScheduleAndGetIdAsync(int veterinarianId, DateTimeOffset start, int minutes = 30)
++    {
++        var created = await _app.ScheduleAsync(veterinarianId, start, minutes);
++        return (await created.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetGuid();
++    }
++
++    [Fact]
++    public async Task Reschedule_moves_the_appointment()
++    {
++        var id = await ScheduleAndGetIdAsync(1, Tomorrow10);
++
++        var response = await _app.Client.PostAsJsonAsync($"/appointments/{id}/reschedule", new { start = Tomorrow10.AddHours(3) });
++
++        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
++        var body = await response.Content.ReadFromJsonAsync<JsonElement>();
++        Assert.Equal(Tomorrow10.AddHours(3), body.GetProperty("start").GetDateTimeOffset());
++        Assert.Equal(Tomorrow10.AddHours(3).AddMinutes(30), body.GetProperty("end").GetDateTimeOffset());
++    }
++
++    [Fact]
++    public async Task Reschedule_onto_another_appointment_returns_409()
++    {
++        var id = await ScheduleAndGetIdAsync(1, Tomorrow10);
++        await _app.ScheduleAsync(1, Tomorrow10.AddHours(2), 60);
++
++        var response = await _app.Client.PostAsJsonAsync($"/appointments/{id}/reschedule", new { start = Tomorrow10.AddHours(2).AddMinutes(15) });
++
++        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
++    }
++
++    [Fact]
++    public async Task Reschedule_within_its_own_slot_is_allowed()
++    {
++        var id = await ScheduleAndGetIdAsync(1, Tomorrow10, 60);
++
++        var response = await _app.Client.PostAsJsonAsync($"/appointments/{id}/reschedule", new { start = Tomorrow10.AddMinutes(15) });
++
++        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
++    }
++
++    [Fact]
++    public async Task Reschedule_unknown_appointment_returns_404()
++    {
++        var response = await _app.Client.PostAsJsonAsync($"/appointments/{Guid.NewGuid()}/reschedule", new { start = Tomorrow10 });
++
++        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
++    }
+ }

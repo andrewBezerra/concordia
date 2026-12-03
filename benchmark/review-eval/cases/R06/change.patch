@@ -1,0 +1,140 @@
+diff --git a/src/VetAgenda.Api/Domain/AppointmentService.cs b/src/VetAgenda.Api/Domain/AppointmentService.cs
+index 2841bc9..d1eec48 100644
+--- a/src/VetAgenda.Api/Domain/AppointmentService.cs
++++ b/src/VetAgenda.Api/Domain/AppointmentService.cs
+@@ -7,6 +7,8 @@ public sealed record ScheduleAppointment(
+     DateTimeOffset Start,
+     int DurationMinutes);
+ 
++public sealed record AppointmentPage(IReadOnlyList<Appointment> Items, int Page, int PageSize, int Total);
++
+ public sealed class AppointmentService(IAppointmentRepository appointments, IVeterinarianRepository veterinarians)
+ {
+     public Result<Appointment> Schedule(ScheduleAppointment request)
+@@ -55,4 +57,21 @@ public sealed class AppointmentService(IAppointmentRepository appointments, IVet
+         appointments.Add(appointment);
+         return Result<Appointment>.Success(appointment);
+     }
++
++    public Result<AppointmentPage> ListByOwner(string? ownerName, int page, int pageSize)
++    {
++        if (string.IsNullOrWhiteSpace(ownerName))
++        {
++            return Result<AppointmentPage>.Failure(AppointmentErrors.Invalid("Owner name is required."));
++        }
++
++        if (page < 1 || pageSize is < 1 or > 50)
++        {
++            return Result<AppointmentPage>.Failure(AppointmentErrors.Invalid("Page must be at least 1 and page size between 1 and 50."));
++        }
++
++        var all = appointments.ListByOwner(ownerName.Trim());
++        var items = all.Skip((page - 1) * pageSize).Take(pageSize).ToList();
++        return Result<AppointmentPage>.Success(new AppointmentPage(items, page, pageSize, all.Count));
++    }
+ }
+diff --git a/src/VetAgenda.Api/Domain/Core.cs b/src/VetAgenda.Api/Domain/Core.cs
+index d766ea4..37ac1e1 100644
+--- a/src/VetAgenda.Api/Domain/Core.cs
++++ b/src/VetAgenda.Api/Domain/Core.cs
+@@ -40,6 +40,8 @@ public interface IAppointmentRepository
+     Appointment? Find(Guid id);
+ 
+     IReadOnlyList<Appointment> ListByVeterinarian(int veterinarianId);
++
++    IReadOnlyList<Appointment> ListByOwner(string ownerName);
+ }
+ 
+ public interface IVeterinarianRepository
+diff --git a/src/VetAgenda.Api/Endpoints/AppointmentEndpoints.cs b/src/VetAgenda.Api/Endpoints/AppointmentEndpoints.cs
+index 88004c3..257db30 100644
+--- a/src/VetAgenda.Api/Endpoints/AppointmentEndpoints.cs
++++ b/src/VetAgenda.Api/Endpoints/AppointmentEndpoints.cs
+@@ -42,6 +42,20 @@ public static class AppointmentEndpoints
+                 : ErrorResults.From(result.Error!);
+         });
+ 
++        group.MapGet("/", (string? owner, int? page, int? pageSize, AppointmentService service) =>
++        {
++            var result = service.ListByOwner(owner, page ?? 1, pageSize ?? 20);
++            return result.IsSuccess
++                ? Results.Ok(new
++                {
++                    items = result.Value!.Items.Select(AppointmentResponse.From),
++                    page = result.Value.Page,
++                    pageSize = result.Value.PageSize,
++                    total = result.Value.Total,
++                })
++                : ErrorResults.From(result.Error!);
++        });
++
+         group.MapGet("/{id:guid}", (Guid id, IAppointmentRepository repository) =>
+             repository.Find(id) is { } appointment
+                 ? Results.Ok(AppointmentResponse.From(appointment))
+diff --git a/src/VetAgenda.Api/Infrastructure/InMemoryRepositories.cs b/src/VetAgenda.Api/Infrastructure/InMemoryRepositories.cs
+index 482fa94..bc74942 100644
+--- a/src/VetAgenda.Api/Infrastructure/InMemoryRepositories.cs
++++ b/src/VetAgenda.Api/Infrastructure/InMemoryRepositories.cs
+@@ -13,6 +13,13 @@ public sealed class InMemoryAppointmentRepository : IAppointmentRepository
+ 
+     public IReadOnlyList<Appointment> ListByVeterinarian(int veterinarianId) =>
+         _appointments.Values.Where(a => a.VeterinarianId == veterinarianId).ToList();
++
++    public IReadOnlyList<Appointment> ListByOwner(string ownerName) =>
++        _appointments.Values
++            .Where(a => string.Equals(a.OwnerName, ownerName, StringComparison.OrdinalIgnoreCase))
++            .OrderBy(a => a.Start)
++            .ThenBy(a => a.Id)
++            .ToList();
+ }
+ 
+ public sealed class InMemoryVeterinarianRepository : IVeterinarianRepository
+diff --git a/tests/VetAgenda.Tests/AppointmentApiTests.cs b/tests/VetAgenda.Tests/AppointmentApiTests.cs
+index 43a847a..c1ec7d3 100644
+--- a/tests/VetAgenda.Tests/AppointmentApiTests.cs
++++ b/tests/VetAgenda.Tests/AppointmentApiTests.cs
+@@ -98,4 +98,44 @@ public sealed class AppointmentApiTests : IDisposable
+ 
+         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+     }
++
++    [Fact]
++    public async Task List_by_owner_is_case_insensitive_and_ordered_by_start()
++    {
++        await _app.ScheduleAsync(1, Tomorrow10.AddHours(2), petName: "Late");
++        await _app.ScheduleAsync(2, Tomorrow10, petName: "Early");
++
++        var response = await _app.Client.GetAsync("/appointments?owner=carla");
++
++        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
++        var body = await response.Content.ReadFromJsonAsync<JsonElement>();
++        Assert.Equal(2, body.GetProperty("total").GetInt32());
++        Assert.Equal(["Early", "Late"], body.GetProperty("items").EnumerateArray().Select(a => a.GetProperty("petName").GetString()!).ToArray());
++    }
++
++    [Fact]
++    public async Task List_by_owner_returns_the_requested_page()
++    {
++        for (var i = 0; i < 3; i++)
++        {
++            await _app.ScheduleAsync(1, Tomorrow10.AddHours(i), petName: $"Pet{i}");
++        }
++
++        var response = await _app.Client.GetAsync("/appointments?owner=Carla&page=2&pageSize=2");
++
++        var body = await response.Content.ReadFromJsonAsync<JsonElement>();
++        Assert.Equal(3, body.GetProperty("total").GetInt32());
++        Assert.Equal(["Pet2"], body.GetProperty("items").EnumerateArray().Select(a => a.GetProperty("petName").GetString()!).ToArray());
++    }
++
++    [Theory]
++    [InlineData("/appointments")]
++    [InlineData("/appointments?owner=Carla&page=0")]
++    [InlineData("/appointments?owner=Carla&pageSize=51")]
++    public async Task List_by_owner_rejects_invalid_arguments(string url)
++    {
++        var response = await _app.Client.GetAsync(url);
++
++        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
++    }
+ }

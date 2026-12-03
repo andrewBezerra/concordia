@@ -1,0 +1,12 @@
+{
+  "id": "R03",
+  "bugs": [
+    {
+      "file": "src/VetAgenda.Api/Domain/AppointmentService.cs",
+      "startLine": 72,
+      "endLine": 75,
+      "category": "business-rule",
+      "description": "Reschedule overlap check uses <= and >=, so moving an appointment right next to another one is rejected, although adjacent slots are allowed."
+    }
+  ]
+}

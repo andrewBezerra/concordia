@@ -1,0 +1,5 @@
+Review merge: 1 answer(s), 1 finding(s), 0 invalid
+* [medium 0.7] src/VetAgenda.Api/Domain/AppointmentService.cs:44 Overlap check skips appointments that cross midnight (general+domain)
+    scenario: This bug was already there before the change; the diff only moves the line inside the lock. Vet 1 has a Scheduled appointment from 23:30 UTC on day D, lasting 60 minutes (it ends at 00:30 on D+1). A new request for vet 1 starts at 00:00 on D+1. The filter `a.Start.Date == start.Date` drops the 23:30 appointment because its date is D. Overlaps() is never called for it, and the vet ends up double-booked. The same thing happens if a client sends a non-UTC offset, because DateTimeOffset.Date uses the value's own offset. The new lock is supposed to guarantee no double-booking, and this case still gets through.
+    fix: Remove the same-day filter and check every Scheduled appointment of the vet with Overlaps(start, end). If you want to keep a pre-filter, compare against a window, for example a.Start < end && a.End > start. Add a test for a booking that crosses midnight.
+Verdict: changes_requested (1 blocking, marked *)

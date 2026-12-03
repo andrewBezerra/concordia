@@ -1,0 +1,146 @@
+diff --git a/src/VetAgenda.Api/Domain/Appointment.cs b/src/VetAgenda.Api/Domain/Appointment.cs
+index c68d00c..2cc0998 100644
+--- a/src/VetAgenda.Api/Domain/Appointment.cs
++++ b/src/VetAgenda.Api/Domain/Appointment.cs
+@@ -18,7 +18,7 @@ public sealed class Appointment
+ 
+     public required DateTimeOffset Start { get; init; }
+ 
+-    public required TimeSpan Duration { get; init; }
++    public required TimeSpan Duration { get; set; }
+ 
+     public AppointmentStatus Status { get; set; } = AppointmentStatus.Scheduled;
+ 
+diff --git a/src/VetAgenda.Api/Domain/AppointmentService.cs b/src/VetAgenda.Api/Domain/AppointmentService.cs
+index 2841bc9..4fa9be5 100644
+--- a/src/VetAgenda.Api/Domain/AppointmentService.cs
++++ b/src/VetAgenda.Api/Domain/AppointmentService.cs
+@@ -55,4 +55,27 @@ public sealed class AppointmentService(IAppointmentRepository appointments, IVet
+         appointments.Add(appointment);
+         return Result<Appointment>.Success(appointment);
+     }
++
++    /// <summary>Makes a visit longer when the vet needs more time than booked.</summary>
++    public Result<Appointment> Extend(Guid id, int extraMinutes)
++    {
++        var appointment = appointments.Find(id);
++        if (appointment is null)
++        {
++            return Result<Appointment>.Failure(AppointmentErrors.NotFound);
++        }
++
++        if (appointment.Status != AppointmentStatus.Scheduled)
++        {
++            return Result<Appointment>.Failure(AppointmentErrors.NotScheduled);
++        }
++
++        if (extraMinutes < 15 || appointment.Duration.TotalMinutes + extraMinutes > 240)
++        {
++            return Result<Appointment>.Failure(AppointmentErrors.Invalid("The extension must be at least 15 minutes and the visit at most 240 minutes."));
++        }
++
++        appointment.Duration += TimeSpan.FromMinutes(extraMinutes);
++        return Result<Appointment>.Success(appointment);
++    }
+ }
+diff --git a/src/VetAgenda.Api/Domain/Core.cs b/src/VetAgenda.Api/Domain/Core.cs
+index d766ea4..e6b6534 100644
+--- a/src/VetAgenda.Api/Domain/Core.cs
++++ b/src/VetAgenda.Api/Domain/Core.cs
+@@ -57,5 +57,11 @@ public static class AppointmentErrors
+     public static readonly DomainError VeterinarianNotFound =
+         new("veterinarian.not_found", "Veterinarian not found.");
+ 
++    public static readonly DomainError NotFound =
++        new("appointment.not_found", "Appointment not found.");
++
++    public static readonly DomainError NotScheduled =
++        new("appointment.conflict", "Only scheduled appointments can be changed.");
++
+     public static DomainError Invalid(string message) => new("appointment.invalid", message);
+ }
+diff --git a/src/VetAgenda.Api/Endpoints/AppointmentEndpoints.cs b/src/VetAgenda.Api/Endpoints/AppointmentEndpoints.cs
+index 88004c3..654d77c 100644
+--- a/src/VetAgenda.Api/Endpoints/AppointmentEndpoints.cs
++++ b/src/VetAgenda.Api/Endpoints/AppointmentEndpoints.cs
+@@ -9,6 +9,8 @@ public sealed record CreateAppointmentRequest(
+     DateTimeOffset Start,
+     int DurationMinutes);
+ 
++public sealed record ExtendRequest(int ExtraMinutes);
++
+ public sealed record AppointmentResponse(
+     Guid Id,
+     int VeterinarianId,
+@@ -47,6 +49,14 @@ public static class AppointmentEndpoints
+                 ? Results.Ok(AppointmentResponse.From(appointment))
+                 : Results.NotFound());
+ 
++        group.MapPost("/{id:guid}/extend", (Guid id, ExtendRequest request, AppointmentService service) =>
++        {
++            var result = service.Extend(id, request.ExtraMinutes);
++            return result.IsSuccess
++                ? Results.Ok(AppointmentResponse.From(result.Value!))
++                : ErrorResults.From(result.Error!);
++        });
++
+         return app;
+     }
+ }
+diff --git a/tests/VetAgenda.Tests/AppointmentApiTests.cs b/tests/VetAgenda.Tests/AppointmentApiTests.cs
+index 43a847a..50a24c7 100644
+--- a/tests/VetAgenda.Tests/AppointmentApiTests.cs
++++ b/tests/VetAgenda.Tests/AppointmentApiTests.cs
+@@ -98,4 +98,52 @@ public sealed class AppointmentApiTests : IDisposable
+ 
+         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+     }
++
++    private async Task<Guid> ScheduleAndGetIdAsync(int veterinarianId, DateTimeOffset start, int minutes = 30)
++    {
++        var created = await _app.ScheduleAsync(veterinarianId, start, minutes);
++        return (await created.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetGuid();
++    }
++
++    [Fact]
++    public async Task Extend_makes_the_visit_longer()
++    {
++        var id = await ScheduleAndGetIdAsync(1, Tomorrow10);
++
++        var response = await _app.Client.PostAsJsonAsync($"/appointments/{id}/extend", new { extraMinutes = 30 });
++
++        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
++        var body = await response.Content.ReadFromJsonAsync<JsonElement>();
++        Assert.Equal(Tomorrow10.AddMinutes(60), body.GetProperty("end").GetDateTimeOffset());
++    }
++
++    [Theory]
++    [InlineData(10)]
++    [InlineData(300)]
++    public async Task Extend_with_an_invalid_amount_returns_400(int extraMinutes)
++    {
++        var id = await ScheduleAndGetIdAsync(1, Tomorrow10);
++
++        var response = await _app.Client.PostAsJsonAsync($"/appointments/{id}/extend", new { extraMinutes });
++
++        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
++    }
++
++    [Fact]
++    public async Task Extend_cannot_pass_four_hours_in_total()
++    {
++        var id = await ScheduleAndGetIdAsync(1, Tomorrow10, 200);
++
++        var response = await _app.Client.PostAsJsonAsync($"/appointments/{id}/extend", new { extraMinutes = 60 });
++
++        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
++    }
++
++    [Fact]
++    public async Task Extend_unknown_appointment_returns_404()
++    {
++        var response = await _app.Client.PostAsJsonAsync($"/appointments/{Guid.NewGuid()}/extend", new { extraMinutes = 15 });
++
++        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
++    }
+ }

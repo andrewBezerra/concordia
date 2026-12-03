@@ -1,0 +1,87 @@
+diff --git a/src/VetAgenda.Api/Domain/AppointmentService.cs b/src/VetAgenda.Api/Domain/AppointmentService.cs
+index 2841bc9..b332698 100644
+--- a/src/VetAgenda.Api/Domain/AppointmentService.cs
++++ b/src/VetAgenda.Api/Domain/AppointmentService.cs
+@@ -9,6 +9,7 @@ public sealed record ScheduleAppointment(
+ 
+ public sealed class AppointmentService(IAppointmentRepository appointments, IVeterinarianRepository veterinarians)
+ {
++    private static readonly System.Collections.Concurrent.ConcurrentDictionary<int, object> VeterinarianLocks = new();
+     public Result<Appointment> Schedule(ScheduleAppointment request)
+     {
+         if (string.IsNullOrWhiteSpace(request.PetName))
+@@ -34,25 +35,29 @@ public sealed class AppointmentService(IAppointmentRepository appointments, IVet
+         var start = request.Start;
+         var end = start.AddMinutes(request.DurationMinutes);
+ 
+-        var sameDay = appointments.ListByVeterinarian(request.VeterinarianId)
+-            .Where(a => a.Status == AppointmentStatus.Scheduled && a.Start.Date == start.Date);
+-
+-        if (sameDay.Any(a => a.Overlaps(start, end)))
++        // Two requests for the same veterinarian must not both pass the overlap check before either is stored.
++        lock (VeterinarianLocks.GetOrAdd(request.VeterinarianId, _ => new object()))
+         {
+-            return Result<Appointment>.Failure(AppointmentErrors.Conflict);
++            var sameDay = appointments.ListByVeterinarian(request.VeterinarianId)
++                .Where(a => a.Status == AppointmentStatus.Scheduled && a.Start.Date == start.Date);
++
++            if (sameDay.Any(a => a.Overlaps(start, end)))
++            {
++                return Result<Appointment>.Failure(AppointmentErrors.Conflict);
++            }
++
++            var appointment = new Appointment
++            {
++                Id = Guid.NewGuid(),
++                VeterinarianId = request.VeterinarianId,
++                PetName = request.PetName.Trim(),
++                OwnerName = request.OwnerName.Trim(),
++                Start = start,
++                Duration = TimeSpan.FromMinutes(request.DurationMinutes),
++            };
++
++            appointments.Add(appointment);
++            return Result<Appointment>.Success(appointment);
+         }
+-
+-        var appointment = new Appointment
+-        {
+-            Id = Guid.NewGuid(),
+-            VeterinarianId = request.VeterinarianId,
+-            PetName = request.PetName.Trim(),
+-            OwnerName = request.OwnerName.Trim(),
+-            Start = start,
+-            Duration = TimeSpan.FromMinutes(request.DurationMinutes),
+-        };
+-
+-        appointments.Add(appointment);
+-        return Result<Appointment>.Success(appointment);
+     }
+ }
+diff --git a/tests/VetAgenda.Tests/AppointmentApiTests.cs b/tests/VetAgenda.Tests/AppointmentApiTests.cs
+index 43a847a..c6c5b75 100644
+--- a/tests/VetAgenda.Tests/AppointmentApiTests.cs
++++ b/tests/VetAgenda.Tests/AppointmentApiTests.cs
+@@ -98,4 +98,22 @@ public sealed class AppointmentApiTests : IDisposable
+ 
+         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+     }
++
++    [Fact]
++    public async Task Concurrent_requests_for_the_same_slot_book_it_only_once()
++    {
++        var responses = await Task.WhenAll(Enumerable.Range(0, 16).Select(_ => Task.Run(() => _app.ScheduleAsync(1, Tomorrow10))));
++
++        Assert.Equal(1, responses.Count(r => r.StatusCode == HttpStatusCode.Created));
++        Assert.Equal(15, responses.Count(r => r.StatusCode == HttpStatusCode.Conflict));
++    }
++
++    [Fact]
++    public async Task Concurrent_requests_for_different_veterinarians_do_not_block_each_other()
++    {
++        var responses = await Task.WhenAll(
++            Enumerable.Range(0, 8).Select(i => Task.Run(() => _app.ScheduleAsync(i % 2 + 1, Tomorrow10.AddHours(i / 2)))));
++
++        Assert.All(responses, r => Assert.Equal(HttpStatusCode.Created, r.StatusCode));
++    }
+ }

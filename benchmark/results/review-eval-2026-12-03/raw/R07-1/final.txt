@@ -1,0 +1,8 @@
+Review merge: 1 answer(s), 2 finding(s), 0 invalid
+* [high 0.92] src/VetAgenda.Api/Domain/AppointmentService.cs:65 Cancelled appointments still block slots in Availability (general+security+performance+domain)
+    scenario: A client books vet 1 on 2026-03-03 at 10:00 for 60 min, then cancels it with POST /appointments/{id}/cancel. GET /veterinarians/1/availability?date=2026-03-03 still leaves out 10:00 and 10:30. The busy filter only checks the date, not the status. Schedule, by contrast, only counts appointments with Status == Scheduled, so POST /appointments at 10:00 succeeds. The two operations disagree, and freed slots are never offered again.
+    fix: Add `a.Status == AppointmentStatus.Scheduled &&` to the busy `Where`, and add a test that cancels an appointment and then checks its slot is listed as available.
+  [low 0.6] tests/VetAgenda.Tests/AppointmentApiTests.cs:196 Cancel error paths have no tests (general+security+performance+domain)
+    scenario: Only the successful cancel is tested. Nothing checks that an unknown id returns 404 `appointment.not_found`, or that a second cancel returns 409 `appointment.conflict`. Nothing checks how cancelling interacts with Schedule or Availability, which is why the bug above got through.
+    fix: Add tests for an unknown id (404), a second cancel (409), and a cancel followed by Availability and Schedule on the same slot.
+Verdict: changes_requested (1 blocking, marked *)

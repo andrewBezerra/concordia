@@ -1,0 +1,12 @@
+{
+  "id": "R05",
+  "bugs": [
+    {
+      "file": "src/VetAgenda.Api/Infrastructure/InMemoryRepositories.cs",
+      "startLine": 37,
+      "endLine": 41,
+      "category": "data-concurrency",
+      "description": "Workload counter is read, incremented and written back non-atomically, so concurrent bookings lose updates."
+    }
+  ]
+}

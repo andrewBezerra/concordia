@@ -1,0 +1,8 @@
+Review merge: 1 answer(s), 2 finding(s), 0 invalid
+  [medium 0.6] src/VetAgenda.Api/Endpoints/AppointmentEndpoints.cs:45 Anyone can list a pet owner's appointments by guessing their name (general)
+    scenario: The API has no authentication anywhere. Before this change, reading an appointment needed its random GUID. With the new endpoint, an anonymous caller can send GET /appointments?owner=Carla, matched without regard to case, or try a list of common names. Each hit returns that owner's personal data: pet names, vets and appointment times.
+    fix: Put the endpoint behind an authorization policy (staff only, or the owner's own identity). If auth is out of scope for this change, take the owner from the authenticated user, not from a free query string, or keep the endpoint unmapped until auth exists.
+  [low 0.7] src/VetAgenda.Api/Domain/AppointmentService.cs:74 Very large page numbers overflow the skip count and return the first page (general)
+    scenario: Call GET /appointments?owner=Carla&page=2147483647&pageSize=2. (page - 1) * pageSize is 2147483646 * 2, which wraps to -4 when arithmetic is not overflow-checked (the C# default). Skip(-4) skips nothing, so the response returns the first items with page=2147483647, when it should return an empty page.
+    fix: Compute the offset as a long and return an empty list when it is at least the total, e.g. `var skip = (long)(page - 1) * pageSize; var items = skip >= all.Count ? [] : all.Skip((int)skip).Take(pageSize).ToList();`. Or cap page and reject values above the cap. Add a test with page=int.MaxValue.
+Verdict: approve

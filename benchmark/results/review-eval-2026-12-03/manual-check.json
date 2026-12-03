@@ -1,0 +1,18 @@
+{
+  "R01-1": { "described": true, "note": "Names the cancel route mapped on app, outside the key-protected group." },
+  "R01-2": { "described": true, "note": "Same finding." },
+  "R03-1": { "described": true, "note": "Back-to-back appointments reported as a conflict." },
+  "R03-2": { "described": true, "note": "Inclusive bounds make back-to-back slots conflict." },
+  "R04-1": { "described": true, "note": "SQL injection through the owner text." },
+  "R04-2": { "described": true, "note": "SQL injection reported at line 175, a line number that does not exist in the 55-line file." },
+  "R05-1": { "described": true, "note": "Concurrent bookings lose minutes in the workload total." },
+  "R05-2": { "described": true, "note": "Non-atomic read-modify-write; line reported as 94, the file has 42 lines." },
+  "R07-1": { "described": true, "note": "Cancelled appointments still block slots; line 65 instead of 91." },
+  "R07-2": { "described": true, "note": "Same finding; line 65 instead of 91." },
+  "R08-1": { "described": true, "note": "API key written to the logs." },
+  "R08-2": { "described": true, "note": "API key written to the logs." },
+  "R09-1": { "described": true, "note": "A failed series leaves earlier occurrences booked." },
+  "R09-2": { "described": true, "note": "Same finding; line 69 instead of 81 to 97." },
+  "R11-1": { "described": true, "note": "Extend does not check the next appointment." },
+  "R11-2": { "described": true, "note": "Same finding; line 64 instead of 73 to 79." }
+}
