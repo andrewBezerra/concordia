@@ -1,0 +1,8 @@
+Review merge: 1 answer(s), 2 finding(s), 0 invalid
+* [high 0.95] src/VetAgenda.Api/Endpoints/AdminEndpoints.cs:14 Admin cancel endpoint bypasses the admin key filter (security)
+    scenario: The cancel route is registered with `app.MapPost("/admin/appointments/{id:guid}/cancel", ...)` on the root builder, not on the `admin` group that carries `AdminKeyFilter`. Anyone can POST /admin/appointments/{id}/cancel with no X-Admin-Key header and cancel any appointment. The tests miss this because the cancel tests always send the valid key, and no test checks that cancel returns 401 without a key.
+    fix: Register it on the group with `admin.MapPost("/appointments/{id:guid}/cancel", ...)`. Add tests for cancel with no key and with a wrong key, each expecting 401.
+  [low 0.5] src/VetAgenda.Api/Domain/Core.cs:65 AlreadyCancelled reuses the slot-conflict error code (domain)
+    scenario: Cancelling an appointment twice returns `appointment.conflict`, the same code used when a time slot is already taken. A client that handles that code as 'slot taken, pick another time' will misread a repeated cancel.
+    fix: Use a distinct code such as `appointment.already_cancelled`. If the 409 status is wanted, ErrorResults needs to map that code to 409 explicitly, because it only maps codes ending in `.conflict`.
+Verdict: changes_requested (1 blocking, marked *)

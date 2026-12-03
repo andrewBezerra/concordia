@@ -1,0 +1,5 @@
+Review merge: 1 answer(s), 1 finding(s), 0 invalid
+  [low 0.5] src/VetAgenda.Api/Domain/AppointmentService.cs:74 Integer overflow in the pagination offset (general)
+    scenario: The request GET /appointments?owner=Carla&page=2147483647&pageSize=50 passes validation, because page is only checked for >= 1. In an unchecked context, (page - 1) * pageSize wraps around. The wrapped value can be negative, and Skip treats a negative count as 0. The API then returns the first page's items, with page=2147483647 echoed back, instead of an empty page.
+    fix: Compute the offset as long, e.g. (long)(page - 1) * pageSize. Return an empty page when the offset is >= total, or cap page.
+Verdict: approve

@@ -18,6 +18,8 @@ internal sealed class ReviewerAnswer
 
 internal sealed class ReviewerFinding
 {
+    /// <summary>Optional: the lens of this finding, when one answer covers several lenses.</summary>
+    public string? Lens { get; set; }
     public string? File { get; set; }
     public int? Line { get; set; }
     public string? Severity { get; set; }
@@ -108,7 +110,7 @@ internal static class ReviewMerger
             foreach (var f in answer.Findings ?? [])
             {
                 var file = GlobSet.Normalize(f.File!.Trim());
-                raw.Add((new MergedFinding(file, f.Line, f.Title!.Trim(), f.Severity!.Trim().ToLowerInvariant(), f.Confidence!.Value, [lens], f.Scenario, f.Fix), TitleKey(f.Title!)));
+                raw.Add((new MergedFinding(file, f.Line, f.Title!.Trim(), f.Severity!.Trim().ToLowerInvariant(), f.Confidence!.Value, [string.IsNullOrWhiteSpace(f.Lens) ? lens : f.Lens.Trim()], f.Scenario, f.Fix), TitleKey(f.Title!)));
             }
 
             foreach (var e in answer.Escalate ?? [])

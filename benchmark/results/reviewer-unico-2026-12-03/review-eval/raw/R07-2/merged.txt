@@ -1,0 +1,5 @@
+Review merge: 1 answer(s), 1 finding(s), 0 invalid
+* [high 0.85] src/VetAgenda.Api/Domain/AppointmentService.cs:91 Cancelled appointments still occupy the slot, in availability and in booking (domain)
+    scenario: Cancel is new, but neither Availability (lines 91-93 and 99) nor the Schedule conflict check (around line 37-40) skips appointments with Status == Cancelled. Appointment.Overlaps only compares times. Vet 1 has a 10:00 appointment and it is cancelled. Availability still omits 10:00 and 10:30, and booking 10:00 still returns appointment.conflict. The cancelled time can never be reused, which defeats the purpose of cancelling.
+    fix: Filter out `a.Status == AppointmentStatus.Cancelled` in the Availability busy list and in the Schedule sameDay check. Add a test that cancels an appointment and then sees the slot free and bookable.
+Verdict: changes_requested (1 blocking, marked *)

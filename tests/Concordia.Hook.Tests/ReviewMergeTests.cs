@@ -15,6 +15,16 @@ public class ReviewMergeTests
         ReviewMerger.Merge(answers.Select((text, i) => new ReviewInput($"r{i + 1}.json", text)).ToList());
 
     [Fact]
+    public void A_finding_with_its_own_lens_keeps_it_when_one_answer_covers_several_lenses()
+    {
+        var withLens = """{ "file": "src/A.cs", "line": 9, "severity": "high", "confidence": 0.9, "title": "Key in URL", "lens": "security", "scenario": "s", "fix": "f" }""";
+        var result = Merge(Answer("general+security", withLens, Finding("src/B.cs", 3, "low", 0.6, "No test")));
+
+        Assert.Equal(["security"], result.Findings.Single(f => f.File == "src/A.cs").Lenses);
+        Assert.Equal(["general+security"], result.Findings.Single(f => f.File == "src/B.cs").Lenses);
+    }
+
+    [Fact]
     public void Same_finding_from_two_lenses_is_reported_once_with_both_lenses()
     {
         var result = Merge(

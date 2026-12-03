@@ -1,0 +1,11 @@
+Review merge: 1 answer(s), 3 finding(s), 0 invalid
+* [high 0.97] src/VetAgenda.Api/Infrastructure/AppointmentSearch.cs:41 SQL injection in owner search (security)
+    scenario: The `owner` query parameter is interpolated straight into the SQL string. A request like `/appointments/search?owner=' UNION SELECT id,pet_name,owner_name,start_utc FROM appointment --`, or any input that closes the quote, changes the query. It can return every row, break the query, or run other statements. The endpoint has no authentication.
+    fix: Use a parameter: `WHERE owner_name LIKE $owner ESCAPE '\'`. Bind `"%" + EscapeLike(owner) + "%"` with `query.Parameters.AddWithValue`. Escape `%`, `_` and `\` in the input.
+  [medium 0.6] src/VetAgenda.Api/Endpoints/AppointmentEndpoints.cs:46 Search index is only fed on create and can drift from the repository (general)
+    scenario: `Index` runs after `service.Schedule` succeeds, in the endpoint. Other paths that create or change appointments (cancel, reschedule, the service called elsewhere, or a seeded repository) never reach the index. A cancelled appointment still appears in search with no status. If `Index` throws, the client gets a 500 even though the appointment is already saved.
+    fix: Index inside the service or repository, or query the existing repository instead of a second store. Keep the status in sync.
+  [low 0.5] src/VetAgenda.Api/Infrastructure/AppointmentSearch.cs:47 Search results lose the UTC offset and ordering is text-based (general)
+    scenario: `DateTimeOffset.Parse` on the stored UTC string, which was written with `ToString("O")` on a `DateTime`, returns the time in the server's local zone or as unspecified. This can break the convention that all times are UTC. Sorting by the text column works only while the format is uniform.
+    fix: Parse with `DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal` and `CultureInfo.InvariantCulture`.
+Verdict: changes_requested (1 blocking, marked *)

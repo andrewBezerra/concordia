@@ -1,0 +1,8 @@
+Review merge: 1 answer(s), 2 finding(s), 0 invalid
+* [high 0.85] src/VetAgenda.Api/Domain/AppointmentService.cs:78 Extend skips the overlap check and can double-book the veterinarian (domain)
+    scenario: Vet 1 has a 10:00-10:30 visit and a second one at 10:30-11:00. A POST to /appointments/{id}/extend on the first visit with extraMinutes=30 succeeds, and the first visit now runs 10:00-11:00. It overlaps the second visit. Create enforces appointment.conflict, but Extend never queries the vet's other scheduled appointments. The no-overlap invariant is broken, and no test covers it.
+    fix: Before mutating, look up the vet's other scheduled appointments, excluding this one. If any satisfies Overlaps(appointment.Start, appointment.Start + newDuration), return AppointmentErrors.Conflict. Add a test for it.
+  [low 0.5] src/VetAgenda.Api/Domain/Core.cs:63 NotScheduled reuses the code appointment.conflict (general)
+    scenario: A client calls extend on a cancelled appointment and gets code appointment.conflict, the same code as a time-slot clash. The client cannot tell the two apart by code. Any handling that assumes this code means an overlapping slot will misfire.
+    fix: Use a distinct code such as appointment.not_scheduled, and check how ErrorResults maps codes to HTTP status.
+Verdict: changes_requested (1 blocking, marked *)

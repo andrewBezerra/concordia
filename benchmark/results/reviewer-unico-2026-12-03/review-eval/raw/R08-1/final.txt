@@ -1,0 +1,13 @@
+```
+Review merge: 1 answer(s), 3 finding(s), 0 invalid
+* [high 0.9] src/VetAgenda.Api/Infrastructure/SmsReminderSender.cs:26 SMS API key and owner PII written to logs and sent in the query string (security)
+    scenario: The URL contains `key={apiKey}`, the owner name and the message text. When the provider returns a non-2xx status (a 401, 502 or any rejection), `logger.LogWarning(... {Url})` writes the full URL, including the secret key, to the logs. HttpClient's default logging handler from AddHttpClient also logs request URIs, and proxies and the provider's access logs record query strings too.
+    fix: Send the key in an Authorization or header value, and put `to` and `text` in the POST body. Do not log the URL (log only the host or path).
+* [high 0.8] src/VetAgenda.Api/Infrastructure/SmsReminderSender.cs:29 Only HttpRequestException is caught, so the "never blocks scheduling" promise does not hold (general)
+    scenario: If the SMS provider hangs, HttpClient throws TaskCanceledException (a timeout, not an HttpRequestException) after its 100 s default. The request is also cancelled when the client disconnects. The exception propagates out of the endpoint, so the client gets a 500 even though `service.Schedule` has already saved the appointment. The client retries and gets a conflict error. Meanwhile the POST /appointments request waits on the SMS call, up to 100 s.
+    fix: Catch Exception (excluding cancellation of the caller's own token) in SendAsync, or in the endpoint around the call. Set a short HttpClient.Timeout. Preferably send the reminder in the background (a queue or a hosted service) instead of awaiting it in the request.
+  [medium 0.65] src/VetAgenda.Api/Infrastructure/SmsReminderSender.cs:19 The SMS recipient is the owner's name, not a phone number (domain)
+    scenario: The request uses `to=<OwnerName>` (for example `to=Carla`). The Appointment carries no phone number, so the provider cannot deliver the message or rejects it. No reminder is ever sent, and the failure appears only as a warning. The tests assert `to=Carla`, which hides the problem.
+    fix: Add an owner phone number to the appointment request and entity, validate it, and use it as the recipient.
+Verdict: changes_requested (2 blocking, marked *)
+```

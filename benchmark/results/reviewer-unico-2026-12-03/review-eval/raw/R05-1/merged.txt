@@ -1,0 +1,5 @@
+Review merge: 1 answer(s), 1 finding(s), 0 invalid
+* [medium 0.7] src/VetAgenda.Api/Infrastructure/InMemoryRepositories.cs:40 Non-atomic read-modify-write on the workload counter loses updates (general)
+    scenario: InMemoryWorkloadTracker is a singleton, and AppointmentService is scoped, so concurrent requests share the tracker. Two requests for the same vet and day (for example two non-overlapping slots) both read the same current value in Add. Each then writes current + its own minutes, and the later write overwrites the earlier one. bookedMinutes ends up lower than the real total. ConcurrentDictionary does not make GetValueOrDefault followed by the indexer set atomic.
+    fix: Use _minutes.AddOrUpdate(key, minutes, (_, old) => old + minutes).
+Verdict: changes_requested (1 blocking, marked *)

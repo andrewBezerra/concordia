@@ -47,29 +47,31 @@ otherwise pick the smaller one. Process that is heavier than the task wastes the
 2. Show the plan to the user and **wait for approval**. Do not write code before approval.
 3. Continue as in Medium, from step 2, implementing the plan in small steps and running the
    affected tests after each step.
-4. Review with every lens the triage selects; run independent lenses **in parallel**.
+4. Review with every lens the triage selects, in one reviewer (section 3).
 
 ## 3. Review (medium and large)
 
 1. Run `"<Concordia helper>" review-pack` (add `--base <ref>` if the work spans commits).
    It writes the diff and stats to a pack file and prints JSON with the selected lenses. If the JSON says
    `"truncated": true`, the pack does not hold the whole diff: `omittedFiles` lists what is missing (a name
-   marked `(cut)` is only partly there). Tell each reviewer to read those with `git diff <base> -- <file>`,
+   marked `(cut)` is only partly there). Tell the reviewer to read those with `git diff <base> -- <file>`,
    or run again with a larger `--max-lines`.
-2. Medium: start **one** reviewer subagent with the general lens plus the lenses listed in the JSON.
-   Large: one reviewer per listed lens, in parallel (all lenses when `escalateAll` is true).
-3. Pass each reviewer the pack path and its lens name. Reviewers do not edit code.
-4. Save each reviewer's answer **verbatim** (do not edit, summarize or fix its JSON) to a file in a scratch folder
-   **outside** the repository's git directory (the system temp directory, such as `<scratch>/review-<lens>.json`;
-   not next to the pack, because the pre-tool hook keeps the gate's state directory off limits to writes), then run `"<Concordia helper>" review-merge <file>...` with every
-   answer file. It removes duplicates between lenses, keeps the highest severity and confidence, sorts by
+2. Medium and large: start **one** reviewer subagent that covers every lens: the general lens plus all the
+   lenses listed in the JSON (all four when `escalateAll` is true). One reviewer reads the pack once, where
+   one reviewer per lens would read it again each time.
+3. Pass the reviewer the pack path and the list of lenses. It does not edit code. The pack already holds
+   numbered diff lines with surrounding code, so the reviewer opens other files only when it needs to.
+4. Save the reviewer's answer **verbatim** (do not edit, summarize or fix its JSON) to a file in a scratch folder
+   **outside** the repository's git directory (the system temp directory, such as `<scratch>/review.json`;
+   not next to the pack, because the pre-tool hook keeps the gate's state directory off limits to writes), then run `"<Concordia helper>" review-merge <file>`.
+   It removes duplicates, keeps the highest severity and confidence, sorts by
    severity and prints one compact list and a verdict. Do not merge the findings yourself.
 5. Read the verdict:
    - `approve`: nothing blocking is left; mention the low findings you ignore.
    - `changes_requested`: fix the findings marked `*` (confidence ≥ 0.7, severity medium or high).
    - `incomplete`: at least one answer was listed as `INVALID`, so that lens was **not** reviewed. Run that
      reviewer again (it must answer with the JSON only); never treat it as `approve`.
-6. If the output lists `escalate` entries, run **only** those extra lenses, at most 3 lenses in total, and merge again.
+6. If the output lists `escalate` entries (lenses the reviewer was not given), run **one** more reviewer with **only** those lenses, and merge again with both answer files.
 7. After fixes, run at most two more review rounds. Then stop and report what is left.
 
 ## Briefing a subagent

@@ -1,0 +1,5 @@
+Review merge: 1 answer(s), 1 finding(s), 0 invalid
+  [low 0.5] src/VetAgenda.Api/Domain/AppointmentService.cs:72 Appointments that already started or finished can be cancelled (domain)
+    scenario: Cancel only checks for null and for an already-cancelled status. It never compares the appointment's Start with IClock.UtcNow. A client who POSTs /appointments/{id}/cancel for an appointment that took place yesterday gets 200, and the history record flips to Cancelled. The enum has only Scheduled and Cancelled, so the record cannot be told apart from a real cancellation. If the clinic needs a cancellation cutoff or immutable past visits, nothing enforces it, and no test covers it.
+    fix: Inject IClock into the Cancel path. Return a Failure such as appointment.invalid or appointment.conflict when Start <= clock.UtcNow, or confirm that cancelling past appointments is intended and add a test that documents it.
+Verdict: approve

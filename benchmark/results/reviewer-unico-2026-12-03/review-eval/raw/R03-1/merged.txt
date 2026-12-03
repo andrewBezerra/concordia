@@ -1,0 +1,14 @@
+Review merge: 1 answer(s), 4 finding(s), 0 invalid
+* [high 0.85] src/VetAgenda.Api/Domain/AppointmentService.cs:75 Reschedule uses inclusive overlap bounds, unlike Schedule (domain)
+    scenario: Another appointment runs 11:00-11:30 for the same vet. Rescheduling a 30-minute appointment to 10:30 gives newEnd = 11:00, so `a.Start <= newEnd` is true and the API returns 409. The same slot is accepted by Schedule, which uses `Overlaps` with strict `<`. Back-to-back appointments are valid on create but rejected on reschedule. Moving an appointment to start exactly when another ends is rejected the same way.
+    fix: Use the same check as Schedule: `.Any(a => a.Overlaps(newStart, newEnd))`. Add tests for adjacent slots on both sides.
+  [medium 0.6] src/VetAgenda.Api/Domain/AppointmentService.cs:74 Same-day prefilter on Start.Date can miss real overlaps (domain)
+    scenario: `DateTimeOffset.Date` is the date in each value's own offset. Appointment A starts at 2026-12-04T23:30-03:00 (02:30Z on the 5th). The new start is 2026-12-05T02:45Z. The `.Date` values differ (the 4th vs the 5th), so A is filtered out and the double-booking goes undetected. An appointment that crosses midnight is missed the same way. Schedule has the same flaw, but Reschedule copies it.
+    fix: Drop the date prefilter and rely on `Overlaps`. Alternatively, normalize both values with `.UtcDateTime.Date`.
+  [medium 0.6] src/VetAgenda.Api/Domain/Core.cs:64 NotScheduled reuses the code appointment.conflict (general)
+    scenario: Rescheduling a cancelled appointment returns `appointment.conflict` with a different message. A slot clash returns the same code. A client that switches on the code, for example to offer another time, can't tell a time clash from a cancelled appointment and will show the wrong prompt.
+    fix: Give it its own code, for example `appointment.not_scheduled`. Check that ErrorResults maps it to 409 or 422.
+  [low 0.5] src/VetAgenda.Api/Domain/AppointmentService.cs:82 Reschedule has no test for cancelled appointments or for input validation (general)
+    scenario: The new tests cover the 404, the 409 and the own-slot case. The `NotScheduled` branch has no test. A missing or default `start` body (`0001-01-01`) is accepted and the appointment is moved there. The `Start` setter is also a plain unsynchronized mutation on shared in-memory state. Two concurrent reschedules of the same vet can both pass the clash check and then both be saved.
+    fix: Add a test for rescheduling a cancelled appointment. Reject a default `Start`. Serialize the check and the update, for example with a lock in the repository or service.
+Verdict: changes_requested (1 blocking, marked *)
