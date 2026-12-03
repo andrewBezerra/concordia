@@ -5,6 +5,7 @@
 //
 //   dotnet run benchmark/runner/run.cs -- [--variants baseline,concordia] [--tasks S01,L01] [--runs 3]
 //                                         [--model <model>] [--shared-config] [--keep]
+//                                         [--claude-args "--setting-sources project,local"]
 //   dotnet run benchmark/runner/run.cs -- --check-source <app folder> --tasks L01
 //
 // For every task x variant x run it copies benchmark/app into a fresh git repository, runs Claude Code
@@ -83,6 +84,7 @@ RunResult RunOne(BenchTask task, Variant variant, int run)
     var claudeArgs = new List<string> { "-p", prompt, "--output-format", "json", "--permission-mode", "bypassPermissions" };
     claudeArgs.AddRange(variant.Args);
     if (options.Model is not null) claudeArgs.AddRange(["--model", options.Model]);
+    if (options.ClaudeArgs is not null) claudeArgs.AddRange(options.ClaudeArgs);
 
     var env = new Dictionary<string, string>();
     if (!options.SharedConfig)
@@ -120,7 +122,7 @@ RunResult RunOne(BenchTask task, Variant variant, int run)
     return result;
 }
 
-sealed record Options(string[]? Variants, string[]? Tasks, int Runs, string? Model, bool SharedConfig, bool Keep, string? CheckSource)
+sealed record Options(string[]? Variants, string[]? Tasks, int Runs, string? Model, bool SharedConfig, bool Keep, string? CheckSource, string[]? ClaudeArgs)
 {
     public static Options Parse(string[] args)
     {
@@ -139,7 +141,8 @@ sealed record Options(string[]? Variants, string[]? Tasks, int Runs, string? Mod
             Value("--model"),
             args.Contains("--shared-config"),
             args.Contains("--keep"),
-            Value("--check-source"));
+            Value("--check-source"),
+            Value("--claude-args")?.Split(' ', StringSplitOptions.RemoveEmptyEntries));
     }
 }
 
@@ -250,14 +253,15 @@ sealed record ClaudeUsage(double CostUsd, double DurationMs, int Turns, long Inp
                 }
             }
 
+            // The top-level usage covers only the main session; modelUsage includes subagents, so it wins when present.
             return new ClaudeUsage(
                 Num(r, "total_cost_usd"),
                 Num(r, "duration_ms"),
                 (int)Num(r, "num_turns"),
-                (long)Num(usage, "input_tokens"),
-                (long)Num(usage, "output_tokens"),
-                (long)Num(usage, "cache_read_input_tokens"),
-                (long)Num(usage, "cache_creation_input_tokens"),
+                models.Count > 0 ? models.Sum(m => m.InputTokens) : (long)Num(usage, "input_tokens"),
+                models.Count > 0 ? models.Sum(m => m.OutputTokens) : (long)Num(usage, "output_tokens"),
+                models.Count > 0 ? models.Sum(m => m.CacheReadTokens) : (long)Num(usage, "cache_read_input_tokens"),
+                models.Count > 0 ? models.Sum(m => m.CacheWriteTokens) : (long)Num(usage, "cache_creation_input_tokens"),
                 r.TryGetProperty("is_error", out var err) && err.ValueKind == JsonValueKind.True)
             {
                 Models = models,
