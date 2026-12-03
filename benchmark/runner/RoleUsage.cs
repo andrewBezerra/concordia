@@ -170,7 +170,7 @@ static class RoleBreakdown
         }
     }
 
-    private static Tokens ReadTokens(JsonElement usage)
+    internal static Tokens ReadTokens(JsonElement usage)
     {
         long Num(string name) => usage.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetInt64() : 0;
         long oneHour = usage.TryGetProperty("cache_creation", out var cc) && cc.ValueKind == JsonValueKind.Object
@@ -178,11 +178,11 @@ static class RoleBreakdown
         return new Tokens(Num("input_tokens"), Num("output_tokens"), Num("cache_read_input_tokens"), Num("cache_creation_input_tokens"), oneHour);
     }
 
-    private static IEnumerable<JsonElement> Blocks(JsonElement message) =>
+    internal static IEnumerable<JsonElement> Blocks(JsonElement message) =>
         message.TryGetProperty("content", out var content) && content.ValueKind == JsonValueKind.Array ? content.EnumerateArray() : [];
 
     /// <summary>Size in UTF-8 bytes of a tool result's text (string or text blocks); other blocks, such as images, count their base64 length.</summary>
-    private static long ContentBytes(JsonElement toolResult)
+    internal static long ContentBytes(JsonElement toolResult)
     {
         if (!toolResult.TryGetProperty("content", out var content)) return 0;
         if (content.ValueKind == JsonValueKind.String) return Encoding.UTF8.GetByteCount(content.GetString() ?? string.Empty);
@@ -202,7 +202,7 @@ static class RoleBreakdown
     /// Claude Code reports cost per model, not per message. Each model's reported cost is split between
     /// roles by price-weighted tokens, so the role costs add up to the reported total. It is an allocation, not a measurement.
     /// </summary>
-    private static void AllocateCost(IEnumerable<RoleUsage> roles, IReadOnlyList<ModelUsage> modelUsage)
+    internal static void AllocateCost(IEnumerable<RoleUsage> roles, IReadOnlyList<ModelUsage> modelUsage)
     {
         var all = roles.ToList();
         foreach (var model in modelUsage)
@@ -216,7 +216,7 @@ static class RoleBreakdown
         }
     }
 
-    private static RoleCheck Check(IReadOnlyList<RoleUsage> roles, IReadOnlyList<ModelUsage> modelUsage)
+    internal static RoleCheck Check(IReadOnlyList<RoleUsage> roles, IReadOnlyList<ModelUsage> modelUsage)
     {
         var sum = roles.Aggregate(default(Tokens), (a, r) => a + r.Tokens);
         var reported = new Tokens(modelUsage.Sum(m => m.InputTokens), modelUsage.Sum(m => m.OutputTokens),
@@ -265,7 +265,7 @@ static class RoleBreakdown
         return result;
     }
 
-    private static string AgentType(string metaPath)
+    internal static string AgentType(string metaPath)
     {
         try
         {

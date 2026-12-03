@@ -101,6 +101,13 @@ subagent messages and its main-session output counts are placeholders, so the us
 Code writes under `<config dir>/projects/` (a run with an isolated config dir reads that dir). Role cost is an
 allocation of each model's reported cost by price-weighted tokens, not a measurement.
 
+**Time per stage (`--stages`).** `dotnet run benchmark/runner/run.cs -- --stages <config dir>/projects <out dir>` reads
+the transcripts of earlier runs (no AI) and writes `runs.jsonl` and `table.md` with wall time, tokens, allocated cost,
+turns and tool calls per stage: triage, planner, test-author, implementation, review-pack, reviewers, review-merge,
+fixes after review, gate and final report for concordia runs; explore, edit, test/build and respond for baseline runs.
+`--stages-table <runs.jsonl>` renders the table again. See `results/stages-2026-12-03/README.md` for how turns are
+assigned to stages and what the numbers cannot tell.
+
 **Cost and safety.** Each run is a full agent session. A complete run (5 tasks × 3 variants × 3 runs)
 is 45 sessions. Runs use `--permission-mode bypassPermissions` inside throwaway copies, so run the
 benchmark in a container or VM, never on a machine with credentials you care about.

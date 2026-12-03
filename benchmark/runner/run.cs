@@ -1,6 +1,7 @@
 #:property PublishAot=false
 #:property Nullable=enable
 #:include RoleUsage.cs
+#:include StageUsage.cs
 
 // Concordia benchmark runner (.NET 10 file-based app).
 //
@@ -9,6 +10,8 @@
 //                                         [--claude-args "--setting-sources project,local"] [--roles]
 //   dotnet run benchmark/runner/run.cs -- --check-source <app folder> --tasks L01
 //   dotnet run benchmark/runner/run.cs -- --roles-table <runs.jsonl>...   (table of a --roles run, to stdout)
+//   dotnet run benchmark/runner/run.cs -- --stages <claude projects dir> <out dir>   (per-stage timeline of the benchmark transcripts: writes runs.jsonl and table.md)
+//   dotnet run benchmark/runner/run.cs -- --stages-table <runs.jsonl>   (table of a --stages report, to stdout)
 //
 // For every task x variant x run it copies benchmark/app into a fresh git repository, runs Claude Code
 // headless with the task prompt, runs the agent's own test suite, puts the original visible tests back,
@@ -29,6 +32,31 @@ if (args.Contains("--roles-table"))
 {
     // No AI and no benchmark folder needed: renders the per-role table from the runs.jsonl files that follow the flag.
     Console.Write(RoleTable.Render(args.SkipWhile(a => a != "--roles-table").Skip(1).SelectMany(File.ReadAllLines)));
+    return 0;
+}
+
+if (args.Contains("--stages"))
+{
+    // No AI: reads the transcripts of earlier runs (folders named ...concordia-bench-<batch>-<task>-<variant>-<run>-app).
+    var rest = args.SkipWhile(a => a != "--stages").Skip(1).ToArray();
+    if (rest.Length != 2)
+    {
+        Console.Error.WriteLine("Usage: --stages <claude projects dir> <out dir>");
+        return 1;
+    }
+
+    var (stageRuns, unparsedRuns) = StageBreakdown.ReadAll(rest[0]);
+    Directory.CreateDirectory(rest[1]);
+    File.WriteAllLines(Path.Combine(rest[1], "runs.jsonl"), stageRuns.Select(StageBreakdown.ToJsonl));
+    File.WriteAllText(Path.Combine(rest[1], "table.md"), StageTable.Render(stageRuns, unparsedRuns));
+    Console.WriteLine($"{stageRuns.Count} runs read, {unparsedRuns.Count} not parsed.");
+    return 0;
+}
+
+if (args.Contains("--stages-table"))
+{
+    var lines = args.SkipWhile(a => a != "--stages-table").Skip(1).SelectMany(File.ReadAllLines);
+    Console.Write(StageTable.Render(lines.Where(l => !string.IsNullOrWhiteSpace(l)).Select(StageBreakdown.FromJsonl).OfType<StageRun>().ToList(), []));
     return 0;
 }
 
