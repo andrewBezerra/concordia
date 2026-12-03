@@ -2,6 +2,8 @@
 #:property Nullable=enable
 #:include RoleUsage.cs
 #:include StageUsage.cs
+#:include ReviewEval.cs
+#:include ReviewEvalRun.cs
 
 // Concordia benchmark runner (.NET 10 file-based app).
 //
@@ -12,6 +14,8 @@
 //   dotnet run benchmark/runner/run.cs -- --roles-table <runs.jsonl>...   (table of a --roles run, to stdout)
 //   dotnet run benchmark/runner/run.cs -- --stages <claude projects dir> <out dir>   (per-stage timeline of the benchmark transcripts: writes runs.jsonl and table.md)
 //   dotnet run benchmark/runner/run.cs -- --stages-table <runs.jsonl>   (table of a --stages report, to stdout)
+//   dotnet run benchmark/runner/run.cs -- --review-eval [--cases R01,R03] [--runs 2] [--jobs 2] [--out <dir>] [--progress <file>] [--shared-config]
+//                                         [--claude-args "--setting-sources project,local"]   (how many planted bugs the review finds; see benchmark/review-eval/README.md)
 //
 // For every task x variant x run it copies benchmark/app into a fresh git repository, runs Claude Code
 // headless with the task prompt, runs the agent's own test suite, puts the original visible tests back,
@@ -62,6 +66,17 @@ if (args.Contains("--stages-table"))
 
 var bench = Paths.FindBenchmarkDir();
 var repoRoot = Path.GetFullPath(Path.Combine(bench, ".."));
+if (args.Contains("--review-eval-rescore"))
+{
+    // No AI: scores the saved reviews of an earlier --review-eval run again.
+    return ReviewEvalRun.Rescore(bench, Path.GetFullPath(args.SkipWhile(a => a != "--review-eval-rescore").Skip(1).First()));
+}
+
+if (options.ReviewEval)
+{
+    return ReviewEvalRun.Run(options, bench, repoRoot);
+}
+
 var variants = Variant.LoadAll(Path.Combine(bench, "variants.json"), repoRoot)
     .Where(v => options.Variants is null || options.Variants.Contains(v.Name, StringComparer.OrdinalIgnoreCase))
     .ToList();
@@ -186,7 +201,8 @@ static void SaveRaw(string dir, string stream, IReadOnlyList<TranscriptInput> tr
     }
 }
 
-sealed record Options(string[]? Variants, string[]? Tasks, int Runs, string? Model, bool SharedConfig, bool Keep, string? CheckSource, string[]? ClaudeArgs, bool Roles)
+sealed record Options(string[]? Variants, string[]? Tasks, int Runs, string? Model, bool SharedConfig, bool Keep, string? CheckSource, string[]? ClaudeArgs, bool Roles,
+    bool ReviewEval = false, string[]? Cases = null, int Jobs = 1, string? Out = null, string? Progress = null)
 {
     public static Options Parse(string[] args)
     {
@@ -207,7 +223,12 @@ sealed record Options(string[]? Variants, string[]? Tasks, int Runs, string? Mod
             args.Contains("--keep"),
             Value("--check-source"),
             Value("--claude-args")?.Split(' ', StringSplitOptions.RemoveEmptyEntries),
-            args.Contains("--roles"));
+            args.Contains("--roles"),
+            args.Contains("--review-eval"),
+            List("--cases"),
+            int.TryParse(Value("--jobs"), out var jobs) && jobs > 0 ? jobs : 1,
+            Value("--out"),
+            Value("--progress"));
     }
 }
 

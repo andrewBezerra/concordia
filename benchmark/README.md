@@ -108,6 +108,10 @@ fixes after review, gate and final report for concordia runs; explore, edit, tes
 `--stages-table <runs.jsonl>` renders the table again. See `results/stages-2026-12-03/README.md` for how turns are
 assigned to stages and what the numbers cannot tell.
 
+**Review evaluation (`--review-eval`).** Measures the review alone: 12 changes to the sample app, 8 with one planted bug and 4 clean, each reviewed
+by a headless session that runs section 3 of the `feature` skill and nothing else. Reports recall per category, false positives and the cost of a review.
+See `review-eval/README.md`; first results in `results/review-eval-2026-12-03/`.
+
 **Cost and safety.** Each run is a full agent session. A complete run (5 tasks × 3 variants × 3 runs)
 is 45 sessions. Runs use `--permission-mode bypassPermissions` inside throwaway copies, so run the
 benchmark in a container or VM, never on a machine with credentials you care about.
