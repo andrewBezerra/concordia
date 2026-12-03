@@ -205,6 +205,15 @@ const SPRITE_PX = 48
 let animationEnabled = true
 // The clock that repaints the working agents' sprites, while one runs.
 let animation: Timer | undefined
+// The sprites whose blit was denied (`requestId|key`): no Raster is mounted there (an Svg surface, or the narrow icon), so
+// the clock does not run for them until a render draws their Raster again.
+const unmounted = new Set<string>()
+// The frames painted since `checkedAt`, by which `syncAnimation` tells a clock the engine ended (a refused period ends an
+// interval, and nothing tells the plugin) from one that runs.
+let framesSinceCheck = 0
+let checkedAt = 0
+/** How long a running clock may go without a frame before it counts as ended. */
+const STALL_MS = 4 * FRAME_MS
 
 /** The frame to draw now: the clock's, or the first when animation is off. */
 const currentFrame = () => (animationEnabled ? frameAt(Date.now()) : 0)
@@ -220,15 +229,30 @@ async function shownSpritePanes($: EngineInterface): Promise<string[]> {
 
 const workingAgents = (rows: readonly AgentRow[]) => rows.filter(a => stateOf(a.status) === 'working')
 
-/** One frame: the working agents' Rasters repainted in place, with no redraw. A sprite not mounted there just declines. */
-async function paintFrame($: EngineInterface): Promise<void> {
+const site = (requestId: string, agentId: string) => `${requestId}|${spriteKey(agentId)}`
+
+/** The sprites the clock would repaint: each working agent on each shown pane, less those with no Raster mounted. */
+async function spriteSites($: EngineInterface): Promise<{ requestId: string; agent: AgentRow }[]> {
   const panes = await shownSpritePanes($)
   const working = workingAgents(await read($, agents))
-  if (!animates({ enabled: animationEnabled, shownPanes: panes.length, working: working.length })) return stopAnimation()
+  return panes.flatMap(requestId => working.filter(a => !unmounted.has(site(requestId, a.id))).map(agent => ({ requestId, agent })))
+}
+
+const shouldAnimate = (sites: readonly unknown[]) => animates({ enabled: animationEnabled, shownPanes: sites.length, working: sites.length })
+
+/** One frame: the working agents' Rasters repainted in place, with no redraw. A denied blit marks its sprite unmounted. */
+async function paintFrame($: EngineInterface): Promise<void> {
+  framesSinceCheck++
+  const sites = await spriteSites($)
+  if (!shouldAnimate(sites)) return stopAnimation()
   const frame = currentFrame()
-  for (const requestId of panes)
-    for (const a of working)
-      await $.ui.blit({ requestId, key: spriteKey(a.id), cells: rasterCells(sprite(roleOf(a.type), 'working', frame)) }).catch(() => undefined)
+  let taken = 0
+  for (const { requestId, agent } of sites) {
+    const result = await $.ui.blit({ requestId, key: spriteKey(agent.id), cells: rasterCells(sprite(roleOf(agent.type), 'working', frame)) }).catch(() => undefined)
+    if (result?.deny) unmounted.add(site(requestId, agent.id))
+    else taken++
+  }
+  if (taken === 0) stopAnimation()
 }
 
 function stopAnimation(): void {
@@ -236,11 +260,19 @@ function stopAnimation(): void {
   animation = undefined
 }
 
-/** Starts the clock when something on screen should move, and stops it when nothing does. */
+/**
+ * Starts the clock when something on screen should move, and stops it when nothing does. A clock that painted no frame
+ * for a while was ended by the engine, so it is started again.
+ */
 async function syncAnimation($: EngineInterface): Promise<void> {
-  const should = animates({ enabled: animationEnabled, shownPanes: (await shownSpritePanes($)).length, working: workingAgents(await read($, agents)).length })
-  if (!should) stopAnimation()
-  else animation ??= $.clock.every(FRAME_MS, exclusive(safely(() => paintFrame($))))
+  if (!shouldAnimate(await spriteSites($))) return stopAnimation()
+  const now = await $.clock.now()
+  if (animation && framesSinceCheck === 0 && now - checkedAt >= STALL_MS) stopAnimation()
+  if (!animation || framesSinceCheck > 0) {
+    framesSinceCheck = 0
+    checkedAt = now
+  }
+  animation ??= $.clock.every(FRAME_MS, exclusive(safely(() => paintFrame($))))
 }
 
 type PaneRender = RenderInput<'Pane'>
@@ -262,6 +294,7 @@ function drawFace($: EngineInterface, e: PaneRender, agentId: string, face: Agen
   const grid = sprite(face.role, face.state, currentFrame())
   if (e.surface === 'terminal') {
     const { Raster } = $.ui.resolve(e)
+    unmounted.delete(site(e.requestId, agentId))
     return <Raster key={spriteKey(agentId)} columns={RASTER.columns} rows={RASTER.rows} cells={rasterCells(grid)} />
   }
   if (e.surface === 'mobile' || e.surface === 'desktop' || e.surface === 'vscode') {
