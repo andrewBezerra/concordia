@@ -28,6 +28,11 @@ install besides Claude Code (2.1.287 or later for the panel; `gh` is optional, f
 
 > Status: early (0.6). The benchmark numbers will be published in this README once collected.
 
+## What's new in 0.6.2
+
+- **The gate waits for background subagents.** A Stop while a subagent the session started is still running (the test
+  author with its red tests, for example) is let through; the Stop after the last one reports runs the whole gate.
+
 ## What's new in 0.6.1
 
 - **A leaner test author.** The test-author agent reads only the files its brief names plus one pattern test, writes
@@ -178,6 +183,8 @@ Edit / Write ─▶ pre-tool: block edits to committed protected files (e.g. app
 Shell        ─▶ pre-tool: block commands that visibly cite a committed concordia.json or the gate's state
              └▶ post-tool: remember the file (formatting happens once, at the end)
 Agent stops  ─▶ stop gate: format edited files → build → test
+                  background subagents still running (read from the transcript) → skipped; the stop
+                          after the last one reports runs the whole gate
                   red   → errors summarized and sent back to the agent (up to 3 attempts),
                           then released until the tree changes
                   green → done; unchanged trees are never re-verified
