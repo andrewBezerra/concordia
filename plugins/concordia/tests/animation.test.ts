@@ -18,15 +18,19 @@ test('the clock runs only with the setting on, a sprite pane on screen and an ag
   expect(animates({ enabled: true, shownPanes: 1, working: 0 })).toBe(false)
 })
 
-type World = { shown: boolean; status: string }
+type World = { shown: boolean; status: string; deny?: string; refuse?: boolean }
 
 const refresh = ($: any) => $.command.run({ command: 'concordia-agents', args: '' })
 
+// The test's `on`, with each clock period refused while `world.refuse` is set: the kit takes one `clock.every` hook only.
+const refusing = (on: any, world: World): any => (pattern: string, hook: any) =>
+  on(pattern, pattern === 'clock.every' ? ($: any, e: any, next: any) => (world.refuse ? { deny: 'refused' } : hook($, e, next)) : hook)
+
 async function animated($: any, on: any, world: World) {
-  const clock = mock.clock(on)
+  const clock = mock.clock(refusing(on, world))
   mock.store(on)
   const blits: { requestId: string; key: string }[] = []
-  on('ui.blit', (_$: any, e: any) => (blits.push({ requestId: e.requestId, key: e.key }), { value: {} }))
+  on('ui.blit', (_$: any, e: any) => (blits.push({ requestId: e.requestId, key: e.key }), { value: world.deny ? { deny: world.deny } : {} }))
   on('ui.panes', (): any => ({ value: [{ id: 'concordia-panel', title: 'Concordia', isShown: world.shown, isFocused: false, isPlaced: true }] }))
   on('ui.open', () => ({ value: { isPlaced: true } }))
   on('agent.list', (): any => ({ value: [{ id: 'a1', description: 'Plan it', type: 'concordia:planner', status: world.status }] }))
@@ -69,4 +73,45 @@ test('with animate_sprites off, nothing is repainted', { options: { animate_spri
   const { clock, blits } = await animated($, on, { shown: true, status: 'running' })
   await clock.advance(2_000)
   expect(blits).toEqual([])
+})
+
+test('a sprite with no Raster mounted (an Svg surface, the narrow icon) stops the clock, and a refresh does not start it again', async ($, on) => {
+  const { clock, blits } = await animated($, on, { shown: true, status: 'running', deny: 'not mounted' })
+  await clock.advance(2_000)
+  expect(blits.length).toBe(1)
+  await refresh($)
+  await clock.advance(2_000)
+  expect(blits.length).toBe(1)
+})
+
+// The agents refresh runs every 2 s: the first after the refusal still counts the frames from before it, the next finds none.
+test('a clock the engine ended by refusing a period is started again within two refreshes', async ($, on) => {
+  const world: World = { shown: true, status: 'running' }
+  const { clock, blits } = await animated($, on, world)
+  await clock.advance(500)
+  world.refuse = true
+  await clock.advance(250)
+  const atRefusal = blits.length
+  await clock.advance(1_000)
+  expect(blits.length).toBe(atRefusal)
+  world.refuse = false
+  await refresh($)
+  await clock.advance(1_000)
+  expect(blits.length).toBe(atRefusal)
+  await refresh($)
+  await clock.advance(1_000)
+  expect(blits.length).toBeGreaterThan(atRefusal + 2)
+})
+
+test('a sprite drawn as a Raster again is animated again', async ($, on) => {
+  const world: World = { shown: true, status: 'running', deny: 'not mounted' }
+  const { clock, blits } = await animated($, on, world)
+  await clock.advance(1_000)
+  const atDeny = blits.length
+  world.deny = undefined
+  const ui = await $.ui.mount({ plugin: 'concordia', surface: 'terminal', requestId: 'concordia-panel', component: 'Pane', props: { bodyColumns: 100 } } as any)
+  await refresh($)
+  await clock.advance(1_000)
+  expect(blits.length).toBeGreaterThan(atDeny + 2)
+  await ui.unmount()
 })
