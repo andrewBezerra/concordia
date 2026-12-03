@@ -1,0 +1,156 @@
+diff --git a/src/VetAgenda.Api/Domain/AppointmentService.cs b/src/VetAgenda.Api/Domain/AppointmentService.cs
+index 2841bc9..6312337 100644
+--- a/src/VetAgenda.Api/Domain/AppointmentService.cs
++++ b/src/VetAgenda.Api/Domain/AppointmentService.cs
+@@ -7,6 +7,15 @@ public sealed record ScheduleAppointment(
+     DateTimeOffset Start,
+     int DurationMinutes);
+ 
++public sealed record ScheduleSeries(
++    int VeterinarianId,
++    string PetName,
++    string OwnerName,
++    DateTimeOffset FirstStart,
++    int DurationMinutes,
++    int Count,
++    int IntervalDays);
++
+ public sealed class AppointmentService(IAppointmentRepository appointments, IVeterinarianRepository veterinarians)
+ {
+     public Result<Appointment> Schedule(ScheduleAppointment request)
+@@ -55,4 +64,38 @@ public sealed class AppointmentService(IAppointmentRepository appointments, IVet
+         appointments.Add(appointment);
+         return Result<Appointment>.Success(appointment);
+     }
++
++    /// <summary>Books a recurring visit (for example a weekly treatment). The series is booked as a whole or not at all.</summary>
++    public Result<IReadOnlyList<Appointment>> ScheduleRecurring(ScheduleSeries request)
++    {
++        if (request.Count is < 2 or > 12)
++        {
++            return Result<IReadOnlyList<Appointment>>.Failure(AppointmentErrors.Invalid("A series has between 2 and 12 appointments."));
++        }
++
++        if (request.IntervalDays is < 1 or > 90)
++        {
++            return Result<IReadOnlyList<Appointment>>.Failure(AppointmentErrors.Invalid("The interval must be between 1 and 90 days."));
++        }
++
++        var created = new List<Appointment>();
++        for (var i = 0; i < request.Count; i++)
++        {
++            var result = Schedule(new ScheduleAppointment(
++                request.VeterinarianId,
++                request.PetName,
++                request.OwnerName,
++                request.FirstStart.AddDays(i * request.IntervalDays),
++                request.DurationMinutes));
++
++            if (!result.IsSuccess)
++            {
++                return Result<IReadOnlyList<Appointment>>.Failure(result.Error!);
++            }
++
++            created.Add(result.Value!);
++        }
++
++        return Result<IReadOnlyList<Appointment>>.Success(created);
++    }
+ }
+diff --git a/src/VetAgenda.Api/Endpoints/AppointmentEndpoints.cs b/src/VetAgenda.Api/Endpoints/AppointmentEndpoints.cs
+index 88004c3..ebfa2e3 100644
+--- a/src/VetAgenda.Api/Endpoints/AppointmentEndpoints.cs
++++ b/src/VetAgenda.Api/Endpoints/AppointmentEndpoints.cs
+@@ -9,6 +9,15 @@ public sealed record CreateAppointmentRequest(
+     DateTimeOffset Start,
+     int DurationMinutes);
+ 
++public sealed record CreateSeriesRequest(
++    int VeterinarianId,
++    string PetName,
++    string OwnerName,
++    DateTimeOffset Start,
++    int DurationMinutes,
++    int Count,
++    int IntervalDays);
++
+ public sealed record AppointmentResponse(
+     Guid Id,
+     int VeterinarianId,
+@@ -42,6 +51,22 @@ public static class AppointmentEndpoints
+                 : ErrorResults.From(result.Error!);
+         });
+ 
++        group.MapPost("/series", (CreateSeriesRequest request, AppointmentService service) =>
++        {
++            var result = service.ScheduleRecurring(new ScheduleSeries(
++                request.VeterinarianId,
++                request.PetName,
++                request.OwnerName,
++                request.Start,
++                request.DurationMinutes,
++                request.Count,
++                request.IntervalDays));
++
++            return result.IsSuccess
++                ? Results.Created("/appointments", result.Value!.Select(AppointmentResponse.From))
++                : ErrorResults.From(result.Error!);
++        });
++
+         group.MapGet("/{id:guid}", (Guid id, IAppointmentRepository repository) =>
+             repository.Find(id) is { } appointment
+                 ? Results.Ok(AppointmentResponse.From(appointment))
+diff --git a/tests/VetAgenda.Tests/AppointmentApiTests.cs b/tests/VetAgenda.Tests/AppointmentApiTests.cs
+index 43a847a..089a2e6 100644
+--- a/tests/VetAgenda.Tests/AppointmentApiTests.cs
++++ b/tests/VetAgenda.Tests/AppointmentApiTests.cs
+@@ -98,4 +98,49 @@ public sealed class AppointmentApiTests : IDisposable
+ 
+         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+     }
++
++    private Task<HttpResponseMessage> ScheduleSeriesAsync(int veterinarianId, DateTimeOffset start, int count, int intervalDays = 7) =>
++        _app.Client.PostAsJsonAsync("/appointments/series", new
++        {
++            veterinarianId,
++            petName = "Rex",
++            ownerName = "Carla",
++            start,
++            durationMinutes = 30,
++            count,
++            intervalDays,
++        });
++
++    [Fact]
++    public async Task Series_books_every_occurrence()
++    {
++        var response = await ScheduleSeriesAsync(1, Tomorrow10, 3);
++
++        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
++        var body = await response.Content.ReadFromJsonAsync<JsonElement>();
++        Assert.Equal(
++            [Tomorrow10, Tomorrow10.AddDays(7), Tomorrow10.AddDays(14)],
++            body.EnumerateArray().Select(a => a.GetProperty("start").GetDateTimeOffset()).ToArray());
++    }
++
++    [Fact]
++    public async Task Series_with_a_conflicting_occurrence_returns_409()
++    {
++        await _app.ScheduleAsync(1, Tomorrow10.AddDays(14));
++
++        var response = await ScheduleSeriesAsync(1, Tomorrow10, 3);
++
++        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
++    }
++
++    [Theory]
++    [InlineData(1, 7)]
++    [InlineData(13, 7)]
++    [InlineData(3, 0)]
++    public async Task Series_with_invalid_arguments_returns_400(int count, int intervalDays)
++    {
++        var response = await ScheduleSeriesAsync(1, Tomorrow10, count, intervalDays);
++
++        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
++    }
+ }

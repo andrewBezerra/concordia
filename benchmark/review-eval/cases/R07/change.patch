@@ -1,0 +1,185 @@
+diff --git a/src/VetAgenda.Api/Domain/AppointmentService.cs b/src/VetAgenda.Api/Domain/AppointmentService.cs
+index 2841bc9..b6913b1 100644
+--- a/src/VetAgenda.Api/Domain/AppointmentService.cs
++++ b/src/VetAgenda.Api/Domain/AppointmentService.cs
+@@ -55,4 +55,53 @@ public sealed class AppointmentService(IAppointmentRepository appointments, IVet
+         appointments.Add(appointment);
+         return Result<Appointment>.Success(appointment);
+     }
++
++    public Result<Appointment> Cancel(Guid id)
++    {
++        var appointment = appointments.Find(id);
++        if (appointment is null)
++        {
++            return Result<Appointment>.Failure(AppointmentErrors.NotFound);
++        }
++
++        if (appointment.Status == AppointmentStatus.Cancelled)
++        {
++            return Result<Appointment>.Failure(AppointmentErrors.AlreadyCancelled);
++        }
++
++        appointment.Status = AppointmentStatus.Cancelled;
++        return Result<Appointment>.Success(appointment);
++    }
++
++    /// <summary>Free start times of the day, every 30 minutes between 09:00 and 17:00 UTC, for an appointment of the given length.</summary>
++    public Result<IReadOnlyList<DateTimeOffset>> Availability(int veterinarianId, DateOnly day, int durationMinutes)
++    {
++        if (durationMinutes is < 15 or > 240)
++        {
++            return Result<IReadOnlyList<DateTimeOffset>>.Failure(AppointmentErrors.Invalid("Duration must be between 15 and 240 minutes."));
++        }
++
++        if (veterinarians.Find(veterinarianId) is null)
++        {
++            return Result<IReadOnlyList<DateTimeOffset>>.Failure(AppointmentErrors.VeterinarianNotFound);
++        }
++
++        var opening = new DateTimeOffset(day.ToDateTime(new TimeOnly(9, 0)), TimeSpan.Zero);
++        var closing = opening.AddHours(8);
++        var busy = appointments.ListByVeterinarian(veterinarianId)
++            .Where(a => a.Start.UtcDateTime.Date == day.ToDateTime(TimeOnly.MinValue))
++            .ToList();
++
++        var free = new List<DateTimeOffset>();
++        for (var start = opening; start.AddMinutes(durationMinutes) <= closing; start = start.AddMinutes(30))
++        {
++            var end = start.AddMinutes(durationMinutes);
++            if (!busy.Any(a => a.Overlaps(start, end)))
++            {
++                free.Add(start);
++            }
++        }
++
++        return Result<IReadOnlyList<DateTimeOffset>>.Success(free);
++    }
+ }
+diff --git a/src/VetAgenda.Api/Domain/Core.cs b/src/VetAgenda.Api/Domain/Core.cs
+index d766ea4..a7edda6 100644
+--- a/src/VetAgenda.Api/Domain/Core.cs
++++ b/src/VetAgenda.Api/Domain/Core.cs
+@@ -57,5 +57,11 @@ public static class AppointmentErrors
+     public static readonly DomainError VeterinarianNotFound =
+         new("veterinarian.not_found", "Veterinarian not found.");
+ 
++    public static readonly DomainError NotFound =
++        new("appointment.not_found", "Appointment not found.");
++
++    public static readonly DomainError AlreadyCancelled =
++        new("appointment.conflict", "The appointment is already cancelled.");
++
+     public static DomainError Invalid(string message) => new("appointment.invalid", message);
+ }
+diff --git a/src/VetAgenda.Api/Endpoints/AppointmentEndpoints.cs b/src/VetAgenda.Api/Endpoints/AppointmentEndpoints.cs
+index 88004c3..893c17e 100644
+--- a/src/VetAgenda.Api/Endpoints/AppointmentEndpoints.cs
++++ b/src/VetAgenda.Api/Endpoints/AppointmentEndpoints.cs
+@@ -47,6 +47,14 @@ public static class AppointmentEndpoints
+                 ? Results.Ok(AppointmentResponse.From(appointment))
+                 : Results.NotFound());
+ 
++        group.MapPost("/{id:guid}/cancel", (Guid id, AppointmentService service) =>
++        {
++            var result = service.Cancel(id);
++            return result.IsSuccess
++                ? Results.Ok(AppointmentResponse.From(result.Value!))
++                : ErrorResults.From(result.Error!);
++        });
++
+         return app;
+     }
+ }
+diff --git a/src/VetAgenda.Api/Endpoints/VeterinarianEndpoints.cs b/src/VetAgenda.Api/Endpoints/VeterinarianEndpoints.cs
+index 73f5709..81dc55c 100644
+--- a/src/VetAgenda.Api/Endpoints/VeterinarianEndpoints.cs
++++ b/src/VetAgenda.Api/Endpoints/VeterinarianEndpoints.cs
+@@ -11,6 +11,14 @@ public static class VeterinarianEndpoints
+         app.MapGet("/veterinarians/{id:int}", (int id, IVeterinarianRepository repository) =>
+             repository.Find(id) is { } veterinarian ? Results.Ok(veterinarian) : Results.NotFound());
+ 
++        app.MapGet("/veterinarians/{id:int}/availability", (int id, DateOnly date, int? durationMinutes, AppointmentService service) =>
++        {
++            var result = service.Availability(id, date, durationMinutes ?? 30);
++            return result.IsSuccess
++                ? Results.Ok(new { veterinarianId = id, date, slots = result.Value })
++                : ErrorResults.From(result.Error!);
++        });
++
+         return app;
+     }
+ }
+diff --git a/tests/VetAgenda.Tests/AppointmentApiTests.cs b/tests/VetAgenda.Tests/AppointmentApiTests.cs
+index 43a847a..e43742f 100644
+--- a/tests/VetAgenda.Tests/AppointmentApiTests.cs
++++ b/tests/VetAgenda.Tests/AppointmentApiTests.cs
+@@ -98,4 +98,68 @@ public sealed class AppointmentApiTests : IDisposable
+ 
+         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+     }
++
++    private async Task<JsonElement> SlotsAsync(int veterinarianId, string query = "")
++    {
++        var response = await _app.Client.GetAsync($"/veterinarians/{veterinarianId}/availability?date=2026-03-03{query}");
++        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
++        return (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("slots");
++    }
++
++    [Fact]
++    public async Task Availability_of_an_empty_day_lists_every_half_hour_of_the_working_day()
++    {
++        var slots = await SlotsAsync(1);
++
++        Assert.Equal(16, slots.GetArrayLength());
++        Assert.Equal(new DateTimeOffset(2026, 3, 3, 9, 0, 0, TimeSpan.Zero), slots[0].GetDateTimeOffset());
++        Assert.Equal(new DateTimeOffset(2026, 3, 3, 16, 30, 0, TimeSpan.Zero), slots[15].GetDateTimeOffset());
++    }
++
++    [Fact]
++    public async Task Availability_skips_the_slots_taken_by_an_appointment()
++    {
++        await _app.ScheduleAsync(1, Tomorrow10, 60);
++
++        var slots = await SlotsAsync(1);
++
++        var starts = slots.EnumerateArray().Select(s => s.GetDateTimeOffset()).ToList();
++        Assert.DoesNotContain(Tomorrow10, starts);
++        Assert.DoesNotContain(Tomorrow10.AddMinutes(30), starts);
++        Assert.Contains(Tomorrow10.AddHours(1), starts);
++        Assert.Contains(Tomorrow10.AddMinutes(-30), starts);
++    }
++
++    [Fact]
++    public async Task Availability_respects_the_requested_duration()
++    {
++        await _app.ScheduleAsync(1, Tomorrow10);
++
++        var slots = await SlotsAsync(1, "&durationMinutes=60");
++
++        var starts = slots.EnumerateArray().Select(s => s.GetDateTimeOffset()).ToList();
++        Assert.DoesNotContain(Tomorrow10.AddMinutes(-30), starts);
++        Assert.Contains(Tomorrow10.AddMinutes(-60), starts);
++    }
++
++    [Fact]
++    public async Task Availability_of_an_unknown_veterinarian_returns_404()
++    {
++        var response = await _app.Client.GetAsync("/veterinarians/99/availability?date=2026-03-03");
++
++        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
++    }
++
++    [Fact]
++    public async Task Cancel_marks_the_appointment_cancelled()
++    {
++        var created = await _app.ScheduleAsync(1, Tomorrow10);
++        var id = (await created.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetGuid();
++
++        var response = await _app.Client.PostAsync($"/appointments/{id}/cancel", null);
++
++        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
++        var body = await response.Content.ReadFromJsonAsync<JsonElement>();
++        Assert.Equal("Cancelled", body.GetProperty("status").GetString());
++    }
+ }

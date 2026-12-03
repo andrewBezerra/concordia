@@ -1,0 +1,12 @@
+{
+  "id": "R11",
+  "bugs": [
+    {
+      "file": "src/VetAgenda.Api/Domain/AppointmentService.cs",
+      "startLine": 73,
+      "endLine": 79,
+      "category": "business-rule",
+      "description": "Extending an appointment does not check the following appointments, so the longer visit can overlap another booking of the same veterinarian."
+    }
+  ]
+}

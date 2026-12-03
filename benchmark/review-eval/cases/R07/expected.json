@@ -1,0 +1,12 @@
+{
+  "id": "R07",
+  "bugs": [
+    {
+      "file": "src/VetAgenda.Api/Domain/AppointmentService.cs",
+      "startLine": 91,
+      "endLine": 93,
+      "category": "business-rule",
+      "description": "Availability treats cancelled appointments as busy, although cancelled appointments free their slot."
+    }
+  ]
+}

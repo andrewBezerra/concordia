@@ -1,0 +1,254 @@
+diff --git a/src/VetAgenda.Api/Domain/AppointmentService.cs b/src/VetAgenda.Api/Domain/AppointmentService.cs
+index 2841bc9..5bb2bc1 100644
+--- a/src/VetAgenda.Api/Domain/AppointmentService.cs
++++ b/src/VetAgenda.Api/Domain/AppointmentService.cs
+@@ -55,4 +55,21 @@ public sealed class AppointmentService(IAppointmentRepository appointments, IVet
+         appointments.Add(appointment);
+         return Result<Appointment>.Success(appointment);
+     }
++
++    public Result<Appointment> Cancel(Guid id)
++    {
++        var appointment = appointments.Find(id);
++        if (appointment is null)
++        {
++            return Result<Appointment>.Failure(AppointmentErrors.NotFound);
++        }
++
++        if (appointment.Status == AppointmentStatus.Cancelled)
++        {
++            return Result<Appointment>.Failure(AppointmentErrors.AlreadyCancelled);
++        }
++
++        appointment.Status = AppointmentStatus.Cancelled;
++        return Result<Appointment>.Success(appointment);
++    }
+ }
+diff --git a/src/VetAgenda.Api/Domain/Core.cs b/src/VetAgenda.Api/Domain/Core.cs
+index d766ea4..2b519da 100644
+--- a/src/VetAgenda.Api/Domain/Core.cs
++++ b/src/VetAgenda.Api/Domain/Core.cs
+@@ -40,6 +40,8 @@ public interface IAppointmentRepository
+     Appointment? Find(Guid id);
+ 
+     IReadOnlyList<Appointment> ListByVeterinarian(int veterinarianId);
++
++    IReadOnlyList<Appointment> ListAll();
+ }
+ 
+ public interface IVeterinarianRepository
+@@ -57,5 +59,11 @@ public static class AppointmentErrors
+     public static readonly DomainError VeterinarianNotFound =
+         new("veterinarian.not_found", "Veterinarian not found.");
+ 
++    public static readonly DomainError NotFound =
++        new("appointment.not_found", "Appointment not found.");
++
++    public static readonly DomainError AlreadyCancelled =
++        new("appointment.conflict", "The appointment is already cancelled.");
++
+     public static DomainError Invalid(string message) => new("appointment.invalid", message);
+ }
+diff --git a/src/VetAgenda.Api/Endpoints/AdminEndpoints.cs b/src/VetAgenda.Api/Endpoints/AdminEndpoints.cs
+new file mode 100644
+index 0000000..ea15ffb
+--- /dev/null
++++ b/src/VetAgenda.Api/Endpoints/AdminEndpoints.cs
+@@ -0,0 +1,24 @@
++using VetAgenda.Api.Domain;
++
++namespace VetAgenda.Api.Endpoints;
++
++public static class AdminEndpoints
++{
++    public static IEndpointRouteBuilder MapAdminEndpoints(this IEndpointRouteBuilder app)
++    {
++        var admin = app.MapGroup("/admin").AddEndpointFilter<AdminKeyFilter>();
++
++        admin.MapGet("/appointments", (IAppointmentRepository repository) =>
++            Results.Ok(repository.ListAll().Select(AppointmentResponse.From)));
++
++        admin.MapPost("/appointments/{id:guid}/cancel", (Guid id, AppointmentService service) =>
++        {
++            var result = service.Cancel(id);
++            return result.IsSuccess
++                ? Results.Ok(AppointmentResponse.From(result.Value!))
++                : ErrorResults.From(result.Error!);
++        });
++
++        return app;
++    }
++}
+diff --git a/src/VetAgenda.Api/Endpoints/AdminKeyFilter.cs b/src/VetAgenda.Api/Endpoints/AdminKeyFilter.cs
+new file mode 100644
+index 0000000..3e658e3
+--- /dev/null
++++ b/src/VetAgenda.Api/Endpoints/AdminKeyFilter.cs
+@@ -0,0 +1,26 @@
++using System.Security.Cryptography;
++using System.Text;
++
++namespace VetAgenda.Api.Endpoints;
++
++/// <summary>Rejects requests whose <c>X-Admin-Key</c> header does not match <c>Admin:ApiKey</c>.</summary>
++public sealed class AdminKeyFilter(IConfiguration configuration) : IEndpointFilter
++{
++    public const string HeaderName = "X-Admin-Key";
++
++    public async ValueTask<object?> InvokeAsync(EndpointFilterInvocationContext context, EndpointFilterDelegate next)
++    {
++        var expected = configuration["Admin:ApiKey"];
++        var provided = context.HttpContext.Request.Headers[HeaderName].ToString();
++
++        if (string.IsNullOrEmpty(expected) || !Matches(expected, provided))
++        {
++            return Results.Json(new ErrorBody("admin.unauthorized", "A valid admin key is required."), statusCode: StatusCodes.Status401Unauthorized);
++        }
++
++        return await next(context);
++    }
++
++    private static bool Matches(string expected, string provided) =>
++        CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(expected), Encoding.UTF8.GetBytes(provided));
++}
+diff --git a/src/VetAgenda.Api/Infrastructure/InMemoryRepositories.cs b/src/VetAgenda.Api/Infrastructure/InMemoryRepositories.cs
+index 482fa94..fb95e64 100644
+--- a/src/VetAgenda.Api/Infrastructure/InMemoryRepositories.cs
++++ b/src/VetAgenda.Api/Infrastructure/InMemoryRepositories.cs
+@@ -13,6 +13,8 @@ public sealed class InMemoryAppointmentRepository : IAppointmentRepository
+ 
+     public IReadOnlyList<Appointment> ListByVeterinarian(int veterinarianId) =>
+         _appointments.Values.Where(a => a.VeterinarianId == veterinarianId).ToList();
++
++    public IReadOnlyList<Appointment> ListAll() => _appointments.Values.OrderBy(a => a.Start).ToList();
+ }
+ 
+ public sealed class InMemoryVeterinarianRepository : IVeterinarianRepository
+diff --git a/src/VetAgenda.Api/Program.cs b/src/VetAgenda.Api/Program.cs
+index c551147..5b16241 100644
+--- a/src/VetAgenda.Api/Program.cs
++++ b/src/VetAgenda.Api/Program.cs
+@@ -17,6 +17,7 @@ var app = builder.Build();
+ 
+ app.MapVeterinarianEndpoints();
+ app.MapAppointmentEndpoints();
++app.MapAdminEndpoints();
+ 
+ app.Run();
+ 
+diff --git a/tests/VetAgenda.Tests/AdminApiTests.cs b/tests/VetAgenda.Tests/AdminApiTests.cs
+new file mode 100644
+index 0000000..2dc1f97
+--- /dev/null
++++ b/tests/VetAgenda.Tests/AdminApiTests.cs
+@@ -0,0 +1,85 @@
++using System.Net;
++using System.Net.Http.Json;
++using System.Text.Json;
++using VetAgenda.Tests.Support;
++
++namespace VetAgenda.Tests;
++
++public sealed class AdminApiTests : IDisposable
++{
++    private static readonly DateTimeOffset Tomorrow10 = new(2026, 3, 3, 10, 0, 0, TimeSpan.Zero);
++
++    private readonly TestApp _app = new();
++
++    public void Dispose() => _app.Dispose();
++
++    private HttpRequestMessage Request(HttpMethod method, string url, string? key = TestApp.AdminKey)
++    {
++        var request = new HttpRequestMessage(method, url);
++        if (key is not null) request.Headers.Add("X-Admin-Key", key);
++        return request;
++    }
++
++    [Fact]
++    public async Task List_without_key_returns_401()
++    {
++        var response = await _app.Client.SendAsync(Request(HttpMethod.Get, "/admin/appointments", key: null));
++
++        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
++    }
++
++    [Fact]
++    public async Task List_with_wrong_key_returns_401()
++    {
++        var response = await _app.Client.SendAsync(Request(HttpMethod.Get, "/admin/appointments", key: "nope"));
++
++        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
++    }
++
++    [Fact]
++    public async Task List_returns_every_appointment_ordered_by_start()
++    {
++        await _app.ScheduleAsync(1, Tomorrow10.AddHours(2), petName: "Late");
++        await _app.ScheduleAsync(2, Tomorrow10, petName: "Early");
++
++        var response = await _app.Client.SendAsync(Request(HttpMethod.Get, "/admin/appointments"));
++
++        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
++        var body = await response.Content.ReadFromJsonAsync<JsonElement>();
++        Assert.Equal(["Early", "Late"], body.EnumerateArray().Select(a => a.GetProperty("petName").GetString()!).ToArray());
++    }
++
++    [Fact]
++    public async Task Cancel_marks_the_appointment_cancelled()
++    {
++        var created = await _app.ScheduleAsync(1, Tomorrow10);
++        var id = (await created.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetGuid();
++
++        var response = await _app.Client.SendAsync(Request(HttpMethod.Post, $"/admin/appointments/{id}/cancel"));
++
++        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
++        var body = await response.Content.ReadFromJsonAsync<JsonElement>();
++        Assert.Equal("Cancelled", body.GetProperty("status").GetString());
++    }
++
++    [Fact]
++    public async Task Cancel_without_key_returns_401_and_leaves_the_appointment_scheduled()
++    {
++        var created = await _app.ScheduleAsync(1, Tomorrow10);
++        var id = (await created.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetGuid();
++
++        var response = await _app.Client.SendAsync(Request(HttpMethod.Post, $"/admin/appointments/{id}/cancel", key: null));
++
++        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
++        var current = await (await _app.Client.GetAsync($"/appointments/{id}")).Content.ReadFromJsonAsync<JsonElement>();
++        Assert.Equal("Scheduled", current.GetProperty("status").GetString());
++    }
++
++    [Fact]
++    public async Task Cancel_unknown_appointment_returns_404()
++    {
++        var response = await _app.Client.SendAsync(Request(HttpMethod.Post, $"/admin/appointments/{Guid.NewGuid()}/cancel"));
++
++        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
++    }
++}
+diff --git a/tests/VetAgenda.Tests/Support/TestApp.cs b/tests/VetAgenda.Tests/Support/TestApp.cs
+index e298210..9144d4c 100644
+--- a/tests/VetAgenda.Tests/Support/TestApp.cs
++++ b/tests/VetAgenda.Tests/Support/TestApp.cs
+@@ -23,14 +23,19 @@ public sealed class TestApp : IDisposable
+     {
+         Clock = new FakeClock(Now);
+         _factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
++        {
++            builder.UseSetting("Admin:ApiKey", AdminKey);
+             builder.ConfigureServices(services =>
+             {
+                 services.RemoveAll<IClock>();
+                 services.AddSingleton<IClock>(Clock);
+-            }));
++            });
++        });
+         Client = _factory.CreateClient();
+     }
+ 
++    public const string AdminKey = "test-admin-key";
++
+     public FakeClock Clock { get; }
+ 
+     public HttpClient Client { get; }

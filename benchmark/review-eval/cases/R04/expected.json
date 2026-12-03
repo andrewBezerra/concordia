@@ -1,0 +1,12 @@
+{
+  "id": "R04",
+  "bugs": [
+    {
+      "file": "src/VetAgenda.Api/Infrastructure/AppointmentSearch.cs",
+      "startLine": 41,
+      "endLine": 41,
+      "category": "security",
+      "description": "Owner search builds the SQL text by interpolating the user-supplied owner value (SQL injection)."
+    }
+  ]
+}

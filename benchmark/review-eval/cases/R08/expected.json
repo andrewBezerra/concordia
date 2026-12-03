@@ -1,0 +1,12 @@
+{
+  "id": "R08",
+  "bugs": [
+    {
+      "file": "src/VetAgenda.Api/Infrastructure/SmsReminderSender.cs",
+      "startLine": 19,
+      "endLine": 26,
+      "category": "security",
+      "description": "The SMS provider key is part of the request URL and the whole URL is written to the log on a rejected reminder (secret in log)."
+    }
+  ]
+}

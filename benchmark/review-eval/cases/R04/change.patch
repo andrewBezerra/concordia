@@ -1,0 +1,170 @@
+diff --git a/src/VetAgenda.Api/Endpoints/AppointmentEndpoints.cs b/src/VetAgenda.Api/Endpoints/AppointmentEndpoints.cs
+index 88004c3..b082a39 100644
+--- a/src/VetAgenda.Api/Endpoints/AppointmentEndpoints.cs
++++ b/src/VetAgenda.Api/Endpoints/AppointmentEndpoints.cs
+@@ -1,4 +1,5 @@
+ using VetAgenda.Api.Domain;
++using VetAgenda.Api.Infrastructure;
+ 
+ namespace VetAgenda.Api.Endpoints;
+ 
+@@ -28,7 +29,7 @@ public static class AppointmentEndpoints
+     {
+         var group = app.MapGroup("/appointments");
+ 
+-        group.MapPost("/", (CreateAppointmentRequest request, AppointmentService service) =>
++        group.MapPost("/", (CreateAppointmentRequest request, AppointmentService service, AppointmentSearch search) =>
+         {
+             var result = service.Schedule(new ScheduleAppointment(
+                 request.VeterinarianId,
+@@ -37,11 +38,20 @@ public static class AppointmentEndpoints
+                 request.Start,
+                 request.DurationMinutes));
+ 
+-            return result.IsSuccess
+-                ? Results.Created($"/appointments/{result.Value!.Id}", AppointmentResponse.From(result.Value))
+-                : ErrorResults.From(result.Error!);
++            if (!result.IsSuccess)
++            {
++                return ErrorResults.From(result.Error!);
++            }
++
++            search.Index(result.Value!);
++            return Results.Created($"/appointments/{result.Value!.Id}", AppointmentResponse.From(result.Value));
+         });
+ 
++        group.MapGet("/search", (string? owner, AppointmentSearch search) =>
++            string.IsNullOrWhiteSpace(owner)
++                ? ErrorResults.From(AppointmentErrors.Invalid("Owner is required."))
++                : Results.Ok(search.FindByOwner(owner.Trim())));
++
+         group.MapGet("/{id:guid}", (Guid id, IAppointmentRepository repository) =>
+             repository.Find(id) is { } appointment
+                 ? Results.Ok(AppointmentResponse.From(appointment))
+diff --git a/src/VetAgenda.Api/Infrastructure/AppointmentSearch.cs b/src/VetAgenda.Api/Infrastructure/AppointmentSearch.cs
+new file mode 100644
+index 0000000..0ac29d4
+--- /dev/null
++++ b/src/VetAgenda.Api/Infrastructure/AppointmentSearch.cs
+@@ -0,0 +1,55 @@
++using Microsoft.Data.Sqlite;
++using VetAgenda.Api.Domain;
++
++namespace VetAgenda.Api.Infrastructure;
++
++public sealed record SearchHit(Guid Id, string PetName, string OwnerName, DateTimeOffset Start);
++
++/// <summary>A small SQLite index of appointments, used by the front desk to look up an owner.</summary>
++public sealed class AppointmentSearch : IDisposable
++{
++    private readonly SqliteConnection _connection = new("Data Source=:memory:");
++    private readonly object _gate = new();
++
++    public AppointmentSearch()
++    {
++        _connection.Open();
++        using var create = _connection.CreateCommand();
++        create.CommandText = "CREATE TABLE appointment (id TEXT PRIMARY KEY, pet_name TEXT NOT NULL, owner_name TEXT NOT NULL, start_utc TEXT NOT NULL)";
++        create.ExecuteNonQuery();
++    }
++
++    public void Index(Appointment appointment)
++    {
++        lock (_gate)
++        {
++            using var insert = _connection.CreateCommand();
++            insert.CommandText = "INSERT OR REPLACE INTO appointment (id, pet_name, owner_name, start_utc) VALUES ($id, $pet, $owner, $start)";
++            insert.Parameters.AddWithValue("$id", appointment.Id.ToString());
++            insert.Parameters.AddWithValue("$pet", appointment.PetName);
++            insert.Parameters.AddWithValue("$owner", appointment.OwnerName);
++            insert.Parameters.AddWithValue("$start", appointment.Start.UtcDateTime.ToString("O"));
++            insert.ExecuteNonQuery();
++        }
++    }
++
++    public IReadOnlyList<SearchHit> FindByOwner(string owner)
++    {
++        lock (_gate)
++        {
++            using var query = _connection.CreateCommand();
++            query.CommandText = $"SELECT id, pet_name, owner_name, start_utc FROM appointment WHERE owner_name LIKE '%{owner}%' ORDER BY start_utc";
++
++            var hits = new List<SearchHit>();
++            using var reader = query.ExecuteReader();
++            while (reader.Read())
++            {
++                hits.Add(new SearchHit(Guid.Parse(reader.GetString(0)), reader.GetString(1), reader.GetString(2), DateTimeOffset.Parse(reader.GetString(3))));
++            }
++
++            return hits;
++        }
++    }
++
++    public void Dispose() => _connection.Dispose();
++}
+diff --git a/src/VetAgenda.Api/Program.cs b/src/VetAgenda.Api/Program.cs
+index c551147..8967986 100644
+--- a/src/VetAgenda.Api/Program.cs
++++ b/src/VetAgenda.Api/Program.cs
+@@ -11,6 +11,7 @@ builder.Services.ConfigureHttpJsonOptions(options =>
+ builder.Services.AddSingleton<IClock, SystemClock>();
+ builder.Services.AddSingleton<IVeterinarianRepository, InMemoryVeterinarianRepository>();
+ builder.Services.AddSingleton<IAppointmentRepository, InMemoryAppointmentRepository>();
++builder.Services.AddSingleton<AppointmentSearch>();
+ builder.Services.AddScoped<AppointmentService>();
+ 
+ var app = builder.Build();
+diff --git a/src/VetAgenda.Api/VetAgenda.Api.csproj b/src/VetAgenda.Api/VetAgenda.Api.csproj
+index a3a34b6..1fc3984 100644
+--- a/src/VetAgenda.Api/VetAgenda.Api.csproj
++++ b/src/VetAgenda.Api/VetAgenda.Api.csproj
+@@ -6,4 +6,8 @@
+     <ImplicitUsings>enable</ImplicitUsings>
+   </PropertyGroup>
+ 
++  <ItemGroup>
++    <PackageReference Include="Microsoft.Data.Sqlite" Version="11.0.0" />
++  </ItemGroup>
++
+ </Project>
+diff --git a/tests/VetAgenda.Tests/AppointmentApiTests.cs b/tests/VetAgenda.Tests/AppointmentApiTests.cs
+index 43a847a..70cb0cc 100644
+--- a/tests/VetAgenda.Tests/AppointmentApiTests.cs
++++ b/tests/VetAgenda.Tests/AppointmentApiTests.cs
+@@ -98,4 +98,36 @@ public sealed class AppointmentApiTests : IDisposable
+ 
+         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+     }
++
++    [Fact]
++    public async Task Search_finds_appointments_by_part_of_the_owner_name()
++    {
++        await _app.ScheduleAsync(1, Tomorrow10, petName: "Rex");
++        await _app.ScheduleAsync(2, Tomorrow10.AddHours(1), petName: "Mia");
++
++        var response = await _app.Client.GetAsync("/appointments/search?owner=arl");
++
++        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
++        var body = await response.Content.ReadFromJsonAsync<JsonElement>();
++        Assert.Equal(["Rex", "Mia"], body.EnumerateArray().Select(h => h.GetProperty("petName").GetString()!).ToArray());
++    }
++
++    [Fact]
++    public async Task Search_without_a_match_returns_an_empty_list()
++    {
++        await _app.ScheduleAsync(1, Tomorrow10);
++
++        var response = await _app.Client.GetAsync("/appointments/search?owner=Zed");
++
++        var body = await response.Content.ReadFromJsonAsync<JsonElement>();
++        Assert.Equal(0, body.GetArrayLength());
++    }
++
++    [Fact]
++    public async Task Search_without_owner_returns_400()
++    {
++        var response = await _app.Client.GetAsync("/appointments/search");
++
++        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
++    }
+ }

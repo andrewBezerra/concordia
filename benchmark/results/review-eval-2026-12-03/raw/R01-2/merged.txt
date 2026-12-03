@@ -1,0 +1,8 @@
+Review merge: 1 answer(s), 2 finding(s), 0 invalid
+* [high 0.95] src/VetAgenda.Api/Endpoints/AdminEndpoints.cs:14 Cancel endpoint skips the admin key check (general+security+performance+domain)
+    scenario: The cancel route is mapped with `app.MapPost("/admin/appointments/{id:guid}/cancel", ...)` instead of `admin.MapPost(...)`, so the AdminKeyFilter never runs for it. An anonymous client that sends POST /admin/appointments/{id}/cancel with no X-Admin-Key header gets 200, and the appointment is cancelled. Appointment IDs are returned by the public POST /appointments and GET /appointments/{id}, so any client that has an ID can cancel other clients' bookings. The tests always send the valid key, so they do not catch this.
+    fix: Map the route on the group: `admin.MapPost("/appointments/{id:guid}/cancel", ...)`. Add tests that expect 401 for cancel with no key and with a wrong key.
+  [low 0.55] src/VetAgenda.Api/Infrastructure/InMemoryRepositories.cs:17 Admin list returns every appointment, with no paging and no filter (general+security+performance+domain)
+    scenario: Appointments are never removed, including cancelled and past ones. Each GET /admin/appointments sorts and serializes the whole store, so the response size and the cost of the sort grow with no limit over the life of the process.
+    fix: Add paging (skip/take) or a date range filter to ListAll and to the endpoint.
+Verdict: changes_requested (1 blocking, marked *)

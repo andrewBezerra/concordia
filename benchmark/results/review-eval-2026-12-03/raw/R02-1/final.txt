@@ -1,0 +1,5 @@
+Review merge: 1 answer(s), 1 finding(s), 0 invalid
+  [medium 0.55] src/VetAgenda.Api/Domain/AppointmentService.cs:59 Cancel accepts appointments that have already started or ended (general, security, domain)
+    scenario: An appointment started yesterday at 10:00. POST /appointments/{id}/cancel returns 200, and its status changes to Cancelled. The record of a visit that happened is rewritten, and the past slot now reads as free. The app registers an IClock and the tests use FakeClock, but Cancel never checks the time. No test covers cancelling a past or in-progress appointment.
+    fix: Inject IClock into AppointmentService. In Cancel, if appointment.Start <= clock.UtcNow, return Failure(AppointmentErrors.Invalid("Past or ongoing appointments cannot be cancelled.")) or a dedicated error code. Add a test that moves FakeClock past Start and expects 400 or 409.
+Verdict: approve

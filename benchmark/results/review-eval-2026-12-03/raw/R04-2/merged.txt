@@ -1,0 +1,11 @@
+Review merge: 1 answer(s), 3 finding(s), 0 invalid
+* [high 0.97] src/VetAgenda.Api/Infrastructure/AppointmentSearch.cs:175 SQL injection in FindByOwner: the owner query string is put straight into the SQL (general+security)
+    scenario: Anyone can call the /appointments/search endpoint without logging in. A call to GET /appointments/search?owner=' OR 1=1 OR owner_name LIKE ' builds the clause WHERE owner_name LIKE '%' OR 1=1 OR owner_name LIKE '%'. That returns every owner's name, pet and appointment time. A UNION SELECT against sqlite_master can also read the schema or other tables. Microsoft.Data.Sqlite can run several statements in one command, so stacked statements like '; DELETE FROM appointment; -- also work and can wipe or change the index.
+    fix: Use a parameter, the same way Index already does: `WHERE owner_name LIKE $pattern ESCAPE '\'`, with `query.Parameters.AddWithValue("$pattern", "%" + Escape(owner) + "%")`. Escape() adds a backslash before \, % and _.
+* [medium 0.9] src/VetAgenda.Api/Infrastructure/AppointmentSearch.cs:175 A real owner name with an apostrophe makes the search fail with a 500 (general+security)
+    scenario: A front-desk user searches owner=O'Brien. The apostrophe closes the SQL string literal early. SQLite throws a SqliteException that nobody catches, and the user gets a 500 instead of the matching appointments. Names like O'Brien or D'�vila are common.
+    fix: The parameterized query from the finding above fixes this too.
+  [low 0.7] src/VetAgenda.Api/Infrastructure/AppointmentSearch.cs:175 The LIKE wildcards % and _ in the input are not escaped, so owner=% lists every appointment (general+security)
+    scenario: The endpoint only rejects an owner that is empty or whitespace. Even after the query is parameterized, owner=% or owner=_ still matches every row. Anyone can then read all owner names, pet names and appointment times with a single request.
+    fix: Escape %, _ and \ in the input and add ESCAPE '\' to the LIKE clause. Optionally, require a minimum search length.
+Verdict: changes_requested (2 blocking, marked *)

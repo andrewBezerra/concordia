@@ -1,0 +1,240 @@
+diff --git a/src/VetAgenda.Api/Domain/Core.cs b/src/VetAgenda.Api/Domain/Core.cs
+index d766ea4..ee20b37 100644
+--- a/src/VetAgenda.Api/Domain/Core.cs
++++ b/src/VetAgenda.Api/Domain/Core.cs
+@@ -49,6 +49,11 @@ public interface IVeterinarianRepository
+     IReadOnlyList<Veterinarian> List();
+ }
+ 
++public interface IReminderSender
++{
++    Task SendAsync(Appointment appointment, CancellationToken cancellationToken = default);
++}
++
+ public static class AppointmentErrors
+ {
+     public static readonly DomainError Conflict =
+diff --git a/src/VetAgenda.Api/Endpoints/AppointmentEndpoints.cs b/src/VetAgenda.Api/Endpoints/AppointmentEndpoints.cs
+index 88004c3..69a38a6 100644
+--- a/src/VetAgenda.Api/Endpoints/AppointmentEndpoints.cs
++++ b/src/VetAgenda.Api/Endpoints/AppointmentEndpoints.cs
+@@ -28,7 +28,7 @@ public static class AppointmentEndpoints
+     {
+         var group = app.MapGroup("/appointments");
+ 
+-        group.MapPost("/", (CreateAppointmentRequest request, AppointmentService service) =>
++        group.MapPost("/", async (CreateAppointmentRequest request, AppointmentService service, IReminderSender reminders) =>
+         {
+             var result = service.Schedule(new ScheduleAppointment(
+                 request.VeterinarianId,
+@@ -37,9 +37,13 @@ public static class AppointmentEndpoints
+                 request.Start,
+                 request.DurationMinutes));
+ 
+-            return result.IsSuccess
+-                ? Results.Created($"/appointments/{result.Value!.Id}", AppointmentResponse.From(result.Value))
+-                : ErrorResults.From(result.Error!);
++            if (!result.IsSuccess)
++            {
++                return ErrorResults.From(result.Error!);
++            }
++
++            await reminders.SendAsync(result.Value!);
++            return Results.Created($"/appointments/{result.Value!.Id}", AppointmentResponse.From(result.Value));
+         });
+ 
+         group.MapGet("/{id:guid}", (Guid id, IAppointmentRepository repository) =>
+diff --git a/src/VetAgenda.Api/Infrastructure/SmsReminderSender.cs b/src/VetAgenda.Api/Infrastructure/SmsReminderSender.cs
+new file mode 100644
+index 0000000..2dd5d37
+--- /dev/null
++++ b/src/VetAgenda.Api/Infrastructure/SmsReminderSender.cs
+@@ -0,0 +1,34 @@
++using System.Globalization;
++using VetAgenda.Api.Domain;
++
++namespace VetAgenda.Api.Infrastructure;
++
++/// <summary>Sends the "your pet has an appointment" text through the clinic's SMS provider. Never blocks scheduling.</summary>
++public sealed class SmsReminderSender(HttpClient http, IConfiguration configuration, ILogger<SmsReminderSender> logger) : IReminderSender
++{
++    public async Task SendAsync(Appointment appointment, CancellationToken cancellationToken = default)
++    {
++        var baseUrl = configuration["Sms:BaseUrl"];
++        var apiKey = configuration["Sms:ApiKey"];
++        if (string.IsNullOrEmpty(baseUrl) || string.IsNullOrEmpty(apiKey))
++        {
++            return;
++        }
++
++        var text = Uri.EscapeDataString($"Reminder: {appointment.PetName} has an appointment on {appointment.Start.ToString("g", CultureInfo.InvariantCulture)} UTC.");
++        var url = $"{baseUrl}/messages?to={Uri.EscapeDataString(appointment.OwnerName)}&text={text}&key={apiKey}";
++
++        try
++        {
++            using var response = await http.PostAsync(url, content: null, cancellationToken);
++            if (!response.IsSuccessStatusCode)
++            {
++                logger.LogWarning("SMS provider rejected the reminder for appointment {AppointmentId}: {Status} from {Url}", appointment.Id, (int)response.StatusCode, url);
++            }
++        }
++        catch (HttpRequestException ex)
++        {
++            logger.LogWarning(ex, "SMS provider unreachable; reminder for appointment {AppointmentId} not sent", appointment.Id);
++        }
++    }
++}
+diff --git a/src/VetAgenda.Api/Program.cs b/src/VetAgenda.Api/Program.cs
+index c551147..c93b2e6 100644
+--- a/src/VetAgenda.Api/Program.cs
++++ b/src/VetAgenda.Api/Program.cs
+@@ -11,6 +11,7 @@ builder.Services.ConfigureHttpJsonOptions(options =>
+ builder.Services.AddSingleton<IClock, SystemClock>();
+ builder.Services.AddSingleton<IVeterinarianRepository, InMemoryVeterinarianRepository>();
+ builder.Services.AddSingleton<IAppointmentRepository, InMemoryAppointmentRepository>();
++builder.Services.AddHttpClient<IReminderSender, SmsReminderSender>();
+ builder.Services.AddScoped<AppointmentService>();
+ 
+ var app = builder.Build();
+diff --git a/tests/VetAgenda.Tests/AppointmentApiTests.cs b/tests/VetAgenda.Tests/AppointmentApiTests.cs
+index 43a847a..9113851 100644
+--- a/tests/VetAgenda.Tests/AppointmentApiTests.cs
++++ b/tests/VetAgenda.Tests/AppointmentApiTests.cs
+@@ -98,4 +98,23 @@ public sealed class AppointmentApiTests : IDisposable
+ 
+         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+     }
++
++    [Fact]
++    public async Task Scheduling_sends_one_reminder()
++    {
++        var response = await _app.ScheduleAsync(1, Tomorrow10);
++
++        var id = (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetGuid();
++        Assert.Equal([id], _app.Reminders.Sent);
++    }
++
++    [Fact]
++    public async Task Rejected_scheduling_sends_no_reminder()
++    {
++        await _app.ScheduleAsync(1, Tomorrow10, 60);
++
++        await _app.ScheduleAsync(1, Tomorrow10.AddMinutes(30));
++
++        Assert.Single(_app.Reminders.Sent);
++    }
+ }
+diff --git a/tests/VetAgenda.Tests/SmsReminderSenderTests.cs b/tests/VetAgenda.Tests/SmsReminderSenderTests.cs
+new file mode 100644
+index 0000000..c2b854e
+--- /dev/null
++++ b/tests/VetAgenda.Tests/SmsReminderSenderTests.cs
+@@ -0,0 +1,69 @@
++using System.Net;
++using Microsoft.Extensions.Configuration;
++using Microsoft.Extensions.Logging.Abstractions;
++using VetAgenda.Api.Domain;
++using VetAgenda.Api.Infrastructure;
++
++namespace VetAgenda.Tests;
++
++public sealed class SmsReminderSenderTests
++{
++    private sealed class StubHandler(HttpStatusCode status) : HttpMessageHandler
++    {
++        public List<Uri> Requests { get; } = [];
++
++        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
++        {
++            Requests.Add(request.RequestUri!);
++            return Task.FromResult(new HttpResponseMessage(status));
++        }
++    }
++
++    private static Appointment Sample() => new()
++    {
++        Id = Guid.NewGuid(),
++        VeterinarianId = 1,
++        PetName = "Rex",
++        OwnerName = "Carla",
++        Start = new DateTimeOffset(2026, 3, 3, 10, 0, 0, TimeSpan.Zero),
++        Duration = TimeSpan.FromMinutes(30),
++    };
++
++    private static IConfiguration Config(bool configured) => new ConfigurationBuilder()
++        .AddInMemoryCollection(configured
++            ? new Dictionary<string, string?> { ["Sms:BaseUrl"] = "https://sms.example.test", ["Sms:ApiKey"] = "k-123" }
++            : new Dictionary<string, string?>())
++        .Build();
++
++    [Fact]
++    public async Task Sends_one_request_to_the_provider()
++    {
++        var handler = new StubHandler(HttpStatusCode.OK);
++        var sender = new SmsReminderSender(new HttpClient(handler), Config(true), NullLogger<SmsReminderSender>.Instance);
++
++        await sender.SendAsync(Sample());
++
++        var request = Assert.Single(handler.Requests);
++        Assert.Equal("sms.example.test", request.Host);
++        Assert.Contains("to=Carla", request.Query);
++    }
++
++    [Fact]
++    public async Task Sends_nothing_when_the_provider_is_not_configured()
++    {
++        var handler = new StubHandler(HttpStatusCode.OK);
++        var sender = new SmsReminderSender(new HttpClient(handler), Config(false), NullLogger<SmsReminderSender>.Instance);
++
++        await sender.SendAsync(Sample());
++
++        Assert.Empty(handler.Requests);
++    }
++
++    [Fact]
++    public async Task A_rejected_reminder_does_not_throw()
++    {
++        var sender = new SmsReminderSender(new HttpClient(new StubHandler(HttpStatusCode.BadGateway)), Config(true), NullLogger<SmsReminderSender>.Instance);
++
++        await sender.SendAsync(Sample());
++    }
++}
+diff --git a/tests/VetAgenda.Tests/Support/TestApp.cs b/tests/VetAgenda.Tests/Support/TestApp.cs
+index e298210..f05df87 100644
+--- a/tests/VetAgenda.Tests/Support/TestApp.cs
++++ b/tests/VetAgenda.Tests/Support/TestApp.cs
+@@ -11,6 +11,17 @@ public sealed class FakeClock(DateTimeOffset now) : IClock
+     public DateTimeOffset UtcNow { get; set; } = now;
+ }
+ 
++public sealed class FakeReminderSender : IReminderSender
++{
++    public List<Guid> Sent { get; } = [];
++
++    public Task SendAsync(Appointment appointment, CancellationToken cancellationToken = default)
++    {
++        Sent.Add(appointment.Id);
++        return Task.CompletedTask;
++    }
++}
++
+ /// <summary>Starts the API in memory with a controllable clock. Each instance has its own data.</summary>
+ public sealed class TestApp : IDisposable
+ {
+@@ -27,12 +38,16 @@ public sealed class TestApp : IDisposable
+             {
+                 services.RemoveAll<IClock>();
+                 services.AddSingleton<IClock>(Clock);
++                services.RemoveAll<IReminderSender>();
++                services.AddSingleton<IReminderSender>(Reminders);
+             }));
+         Client = _factory.CreateClient();
+     }
+ 
+     public FakeClock Clock { get; }
+ 
++    public FakeReminderSender Reminders { get; } = new();
++
+     public HttpClient Client { get; }
+ 
+     public Task<HttpResponseMessage> ScheduleAsync(int veterinarianId, DateTimeOffset start, int durationMinutes = 30, string petName = "Rex") =>

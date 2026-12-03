@@ -1,0 +1,12 @@
+{
+  "id": "R09",
+  "bugs": [
+    {
+      "file": "src/VetAgenda.Api/Domain/AppointmentService.cs",
+      "startLine": 81,
+      "endLine": 97,
+      "category": "data-concurrency",
+      "description": "A recurring series is stored one occurrence at a time; when a later occurrence conflicts the earlier ones stay booked, so the series is not all or nothing."
+    }
+  ]
+}
