@@ -10,12 +10,16 @@ export type AgentBirth = { model: string; startedAt: number }
 export type AgentRow = {
   id: string
   description: string
+  /** The agent type it was spawned as (agent.spawn's subagentType), which picks its sprite. */
+  type?: string
   status: string
   model?: string
   startedAt?: number
   /** When the panel first saw the agent finished; the list cannot tell. */
   endedAt?: number
   progress?: AgentProgress
+  /** Every token the agent's turns spent so far, as turn.complete reports them. */
+  tokens?: number
 }
 
 /** One line of the agent screen: the request, what the agent said, or a tool it called. */
@@ -57,6 +61,8 @@ declare module 'claude-code' {
     concordia: {
       agentBirths: Record<string, AgentBirth>
       agentStops: Record<string, number>
+      /** The tokens each subagent spent so far, by agent id. */
+      agentTokens: Record<string, number>
       agents: AgentRow[]
       sessions: BackgroundSession[]
       openAgent: string | null

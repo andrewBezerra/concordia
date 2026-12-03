@@ -192,3 +192,62 @@ test('a conversation the session cannot read says why on the screen', async ($, 
   expect(await screen.find({ type: 'Text', text: /transcript unavailable/ })).toBeDefined()
   await screen.unmount()
 })
+
+test('an agent shows the tokens its turns spent, even with no prompt open', async ($, on) => {
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('agent.list', (): any => ({ value: [{ id: 'a1', description: 'Count me', type: 'general-purpose', status: 'running' }] }))
+  on('env.get', () => ({ value: undefined }))
+  on('process.run', (): any => ({ value: { exitCode: 1, stdout: '', stderr: '' } }))
+  on('turn.complete', (_$: any, e: any) => ({ text: e.answer, usage: e.usage }))
+  const usage = (input: number) => ({ input_tokens: input, cache_read_input_tokens: 0, cache_creation_input_tokens: 0, output_tokens: 0, model: 'm' })
+  for (const [turnId, input] of [['t1', 9_000], ['t2', 3_000]] as const)
+    await $.turn.complete({ turnId, agentId: 'a1', answer: '', durationMs: 1, isAborted: false, reason: 'answer', usage: usage(input) })
+  await run($, 'concordia-agents')
+  const ui = await $.ui.mount({ plugin: 'concordia', surface: 'terminal', ...VIEW })
+  expect(await ui.find({ type: 'Text', text: /12k tok/ })).toBeDefined()
+  await ui.unmount()
+})
+
+const PANEL = { component: 'Pane', requestId: 'concordia-panel', props: {} } as any
+
+async function reviewerAtWork($: any, on: any, columns?: number) {
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('agent.list', (): any => ({ value: [{ id: 'a1', description: 'Review the diff', type: 'concordia:reviewer', status: 'running' }] }))
+  on('env.get', () => ({ value: undefined }))
+  on('process.run', (): any => ({ value: { exitCode: 1, stdout: '', stderr: '' } }))
+  // The agents view refreshes the list the panel's card reads too.
+  await run($, 'concordia-agents')
+  return columns === undefined ? PANEL : { ...PANEL, props: { bodyColumns: columns } }
+}
+
+test('on the terminal an agent is a Raster sprite of its role, with its state in words beside it', async ($, on) => {
+  const pane = await reviewerAtWork($, on, 100)
+  const ui = await $.ui.mount({ plugin: 'concordia', surface: 'terminal', ...pane })
+  const raster = await ui.find({ type: 'Raster', key: 'sprite:a1' })
+  expect(raster?.props).toMatchObject({ columns: 16, rows: 8 })
+  expect(await ui.find({ type: 'Text', text: /^working/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: 'Review the diff' })).toBeDefined()
+  expect(await ui.find({ key: 'view:a1' })).toBeDefined()
+  await ui.unmount()
+})
+
+for (const surface of ['desktop', 'vscode', 'mobile'] as const) {
+  test(`on ${surface} an agent is an SVG sprite that says its role and state`, async ($, on) => {
+    const pane = await reviewerAtWork($, on, 100)
+    const ui = await $.ui.mount({ plugin: 'concordia', surface, ...pane })
+    const svg = await ui.find({ type: 'Svg' })
+    expect(svg?.props.alt).toBe('reviewer: working')
+    expect(String(svg?.props.source)).toContain('crispEdges')
+    expect(await ui.find({ type: 'Raster' })).toBeUndefined()
+    await ui.unmount()
+  })
+}
+
+test('in a narrow pane an agent gets its two-character icon, not a sprite', async ($, on) => {
+  const pane = await reviewerAtWork($, on, 50)
+  const ui = await $.ui.mount({ plugin: 'concordia', surface: 'terminal', ...pane })
+  expect(await ui.find({ type: 'Raster' })).toBeUndefined()
+  expect(await ui.find({ type: 'Text', text: /^R[◐◓◑◒]$/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /^working/ })).toBeDefined()
+  await ui.unmount()
+})

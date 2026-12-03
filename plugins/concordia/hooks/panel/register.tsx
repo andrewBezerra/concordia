@@ -1,17 +1,19 @@
 import { atom, read, update } from 'claude-code'
-import type { EngineInterface, On, Register } from 'claude-code'
+import type { EngineInterface, On, Register, RenderInput, ThemeKey, Timer } from 'claude-code'
 
 import type { AgentBirth, AgentProgress, AgentRow, BackgroundSession, CiState, ConversationLine, ProjectCiTime, TokensSummary } from '../../types'
 
-import { agentsCard, bar, ciCard, decisionsCard, elapsed, FINISHED, STATUS_NAME, SYMBOL, tokensCard, type Card, type Tone } from './cards'
+import { agentFacts, agentsCard, bar, ciCard, decisionsCard, FINISHED, SYMBOL, tokensCard, type AgentFace, type Card, type Tone } from './cards'
+import { elapsed, STATUS_NAME } from './cards'
 import { ciPollIsDue, explainGhFailure, explainGhStartFailure, isFinished, statusLine, summarize, type Check, OPEN_PRS_QUERY, parseOpenPrs, type OpenPr } from './ci-state'
 import { mainWorkflow, measure, needsMeasuring, remember, type Job, type Run, type RunWithJobs } from './ci-times'
 import { conversationLines, SCREEN_LINES } from './conversation'
 import { isCurrentProgress, parseProgress, progressFileName } from './progress'
 import { isMissingFile, parseDecisions, type Decision } from './decisions'
 import { exclusive, safely } from './safely'
+import { altOf, animates, FRAME_MS, frameAt, icon, RASTER, rasterCells, roleOf, sprite, stateOf, toSvg } from './sprites'
 import { composeStatus } from './status'
-import { add, promptExcerpt, summarizeTokens, tokensReport, tokensStatusLine, total, WINDOW, zero, type PartialRecord, type PromptRecord } from './tokens-stats'
+import { add, addAgentTokens, promptExcerpt, summarizeTokens, tokensReport, tokensStatusLine, total, usageTotal, WINDOW, zero, type PartialRecord, type PromptRecord } from './tokens-stats'
 
 // The one hooks module of the plugin. The command hooks in hooks.json are the gate; this is the panel. Everything that
 // touches $ is in this file, because the engine refuses a module that passes $ across an import: the other files here
@@ -29,8 +31,8 @@ async function setStatus($: EngineInterface, part: 'ci' | 'tokens', text: string
 }
 
 // ---- Agents. The subagents of this session and the background sessions. An agent's percentage only appears when the
-// agent itself writes it to a progress file: the API has neither a percentage nor tokens per agent, and the panel never
-// invents one from the status or the elapsed time.
+// agent itself writes it to a progress file: the API has no percentage, and the panel never invents one from the status
+// or the elapsed time. Its tokens are the sum of what each of its turns reported (turn.complete with its agentId).
 //
 // The file: ~/.claude/concordia/agent-progress/<slug of the agent's description>.json, documented in the README.
 
@@ -44,6 +46,8 @@ const births = atom({ plugin: 'concordia', key: 'agentBirths' } as const, {} as 
 // When the engine announced each agent's end (SubagentStop), by agent id: $.agent.list() keeps saying "running" until the
 // main session reads the end notification, which in a long turn can take hours.
 const stops = atom({ plugin: 'concordia', key: 'agentStops' } as const, {} as Record<string, number>)
+// The tokens each subagent spent so far, by agent id, summed from its turns.
+const agentTokens = atom({ plugin: 'concordia', key: 'agentTokens' } as const, {} as Record<string, number>)
 const agents = atom({ plugin: 'concordia', key: 'agents' } as const, [] as AgentRow[])
 const sessions = atom({ plugin: 'concordia', key: 'sessions' } as const, [] as BackgroundSession[])
 
@@ -91,6 +95,7 @@ async function refreshAgents($: EngineInterface): Promise<void> {
   const folder = await progressFolder($)
   const shown = await read($, agents)
   const stopped = await read($, stops)
+  const spent = await read($, agentTokens)
   const rows: AgentRow[] = []
   for (const a of list) {
     const birth = known[a.id]
@@ -104,15 +109,18 @@ async function refreshAgents($: EngineInterface): Promise<void> {
     rows.push({
       id: a.id,
       description: a.description,
+      type: a.type,
       status,
       model: birth?.model,
       startedAt: birth?.startedAt,
       endedAt: stoppedAt ?? (listEnded ? (before?.endedAt ?? Date.now()) : undefined),
       progress: listEnded ? last : folder ? await readProgress($, folder, a.description, birth?.startedAt) : undefined,
+      tokens: spent[a.id],
     })
   }
   await update($, agents, () => rows)
   await refreshOpenScreen($)
+  await safely(() => syncAnimation($))()
 }
 
 async function readConversation($: EngineInterface, id: string): Promise<void> {
@@ -181,6 +189,113 @@ async function startAgents($: EngineInterface, isInteractive: boolean): Promise<
   if (!isInteractive) return
   $.clock.every(AGENTS_PERIOD_MS, exclusive(safely(() => refreshAgentsIfShown($))))
   $.clock.every(SESSIONS_PERIOD_MS, exclusive(safely(() => refreshSessionsIfShown($))))
+}
+
+// ---- The agents' sprites. A character per agent beside its facts: a Raster of half blocks on the terminal, an SVG on
+// the other surfaces, and a two-character icon where the room is too narrow for either. The state is always in the
+// facts too, in words: a Raster has no alt text.
+
+/** Below this many usable columns an agent gets its icon, not its sprite. */
+const NARROW_COLUMNS = 60
+/** The columns a card's border and padding take from the pane's body. */
+const CARD_FRAME = 4
+const SPRITE_PX = 48
+
+// The `animate_sprites` setting (on by default), as the module was loaded with it.
+let animationEnabled = true
+// The clock that repaints the working agents' sprites, while one runs.
+let animation: Timer | undefined
+
+/** The frame to draw now: the clock's, or the first when animation is off. */
+const currentFrame = () => (animationEnabled ? frameAt(Date.now()) : 0)
+
+const spriteKey = (agentId: string) => `sprite:${agentId}`
+
+// The panes that draw sprites: the panel's Agents card and the agents view.
+const SPRITE_PANES = new Set(['concordia-panel', 'concordia-agents'])
+
+async function shownSpritePanes($: EngineInterface): Promise<string[]> {
+  return (await $.ui.panes()).filter(p => p.isShown && SPRITE_PANES.has(p.id)).map(p => p.id)
+}
+
+const workingAgents = (rows: readonly AgentRow[]) => rows.filter(a => stateOf(a.status) === 'working')
+
+/** One frame: the working agents' Rasters repainted in place, with no redraw. A sprite not mounted there just declines. */
+async function paintFrame($: EngineInterface): Promise<void> {
+  const panes = await shownSpritePanes($)
+  const working = workingAgents(await read($, agents))
+  if (!animates({ enabled: animationEnabled, shownPanes: panes.length, working: working.length })) return stopAnimation()
+  const frame = currentFrame()
+  for (const requestId of panes)
+    for (const a of working)
+      await $.ui.blit({ requestId, key: spriteKey(a.id), cells: rasterCells(sprite(roleOf(a.type), 'working', frame)) }).catch(() => undefined)
+}
+
+function stopAnimation(): void {
+  animation?.cancel()
+  animation = undefined
+}
+
+/** Starts the clock when something on screen should move, and stops it when nothing does. */
+async function syncAnimation($: EngineInterface): Promise<void> {
+  const should = animates({ enabled: animationEnabled, shownPanes: (await shownSpritePanes($)).length, working: workingAgents(await read($, agents)).length })
+  if (!should) stopAnimation()
+  else animation ??= $.clock.every(FRAME_MS, exclusive(safely(() => paintFrame($))))
+}
+
+type PaneRender = RenderInput<'Pane'>
+
+/** The columns a pane's tree can use, less what wraps it: the body's, the surface's, or a common width. */
+function usableColumns(e: PaneRender, inset: number): number {
+  return (e.props.bodyColumns || e.viewport?.columns || 80) - inset
+}
+
+function drawFace($: EngineInterface, e: PaneRender, agentId: string, face: AgentFace, tone: Tone, wide: boolean) {
+  if (!wide) {
+    const { Text } = $.ui.resolve(e)
+    return (
+      <Text color={COLOR[tone]} bold>
+        {icon(face.role, face.state, currentFrame())}
+      </Text>
+    )
+  }
+  const grid = sprite(face.role, face.state, currentFrame())
+  if (e.surface === 'terminal') {
+    const { Raster } = $.ui.resolve(e)
+    return <Raster key={spriteKey(agentId)} columns={RASTER.columns} rows={RASTER.rows} cells={rasterCells(grid)} />
+  }
+  if (e.surface === 'mobile' || e.surface === 'desktop' || e.surface === 'vscode') {
+    const { Svg } = $.ui.resolve(e)
+    return <Svg source={toSvg(grid)} alt={altOf(face.role, face.state)} width={SPRITE_PX} height={SPRITE_PX} />
+  }
+  return null
+}
+
+/** An agent as a character: the sprite on the left, then its name, its facts, its progress and the way to its screen. */
+function drawAgent($: EngineInterface, e: PaneRender, agentId: string, face: AgentFace, tone: Tone, progress: string | undefined, inset: number) {
+  const { Box, Button, Text } = $.ui.resolve(e)
+  const wide = usableColumns(e, inset) >= NARROW_COLUMNS
+  return (
+    <Box flexDirection="row">
+      <Box flexShrink={0}>{drawFace($, e, agentId, face, tone, wide)}</Box>
+      <Box flexDirection="column" marginLeft={wide ? 2 : 1} flexGrow={1}>
+        <Text bold wrap="truncate-end">
+          {face.name}
+        </Text>
+        <Text color={COLOR[tone]} wrap="truncate-end">
+          {face.facts}
+        </Text>
+        {progress && (
+          <Text dimColor wrap="truncate-end">
+            {progress}
+          </Text>
+        )}
+        <Button key={`view:${agentId}`} plain onPress={safely(() => openAgent($, agentId))}>
+          see what it is doing ›
+        </Button>
+      </Box>
+    </Box>
+  )
 }
 
 function registerAgents(on: On): void {
@@ -265,7 +380,7 @@ function registerAgents(on: On): void {
   })
 
   on('ui.render', { component: 'Pane', requestId: AGENTS_PANE }, async ($, e) => {
-    const { Box, Button, Text } = $.ui.resolve(e)
+    const { Box, Text } = $.ui.resolve(e)
     const list = await read($, agents)
     const background = await read($, sessions)
     const now = Date.now()
@@ -276,20 +391,19 @@ function registerAgents(on: On): void {
         <Text bold>Subagents of this session</Text>
         {list.length === 0 && <Text dimColor>No subagents in this session.</Text>}
         {list.length > 0 && <Text>{`${bar(finished / list.length, WIDE_BAR)} ${finished} of ${list.length} finished`}</Text>}
-        {list.map(a => (
-          <Box flexDirection="column" marginTop={1}>
-            <Text bold={!FINISHED.has(a.status)} dimColor={FINISHED.has(a.status)}>
-              {a.description + (a.model ? ` (${a.model})` : '')}
-            </Text>
-            <Text color={a.status === 'failed' ? 'red' : a.status === 'completed' ? 'green' : undefined}>
-              {(STATUS_NAME[a.status] ?? a.status) + (a.startedAt ? ` · ${elapsed(now - a.startedAt)}` : '')}
-            </Text>
-            {a.progress ? <Text>{progressLine(a.progress)}</Text> : <Text dimColor>no progress file</Text>}
-            <Button key={`view:${a.id}`} plain onPress={safely(() => openAgent($, a.id))}>
-              see what it is doing ›
-            </Button>
-          </Box>
-        ))}
+        <Box flexDirection="column" rowGap={1} marginTop={list.length > 0 ? 1 : 0}>
+        {list.map(a =>
+          drawAgent(
+            $,
+            e,
+            a.id,
+            { role: roleOf(a.type), state: stateOf(a.status), name: a.description, facts: agentFacts(a, now) },
+            a.status === 'failed' || a.status === 'killed' ? 'error' : a.status === 'completed' ? 'ok' : 'attention',
+            a.progress ? progressLine(a.progress) : 'no progress file',
+            0,
+          ),
+        )}
+        </Box>
         <Box marginTop={1}>
           <Text bold>Background sessions</Text>
         </Box>
@@ -516,14 +630,18 @@ function registerTokens(on: On): void {
 
   on('turn.complete', async ($, e, next) => {
     const end = await next(e)
+
+    // A subagent's run: what it spent counts for the agent's own card, whatever prompt is open.
+    const agentId = e.agentId
+    const usage = e.usage
+    if (agentId && usage) await safely(() => update($, agentTokens, spent => addAgentTokens(spent, agentId, usage)))()
     if (!open) return end
 
-    // A subagent's run: what it spent counts for the prompt that opened it.
-    if (e.agentId) {
-      if (e.usage) {
-        add(open.partial, e.usage)
-        const u = e.usage
-        open.partial.subagents += u.input_tokens + u.cache_read_input_tokens + u.cache_creation_input_tokens + u.output_tokens
+    // And for the prompt that opened it.
+    if (agentId) {
+      if (usage) {
+        add(open.partial, usage)
+        open.partial.subagents += usageTotal(usage)
       }
       return end
     }
@@ -563,8 +681,10 @@ const CLOSED_KEY = 'panel-closed-by-user'
 
 const openHintShown = atom({ plugin: 'concordia', key: 'openHintShown' } as const, false)
 
-// The theme's colors, by what they mean.
-const COLOR: Record<Tone, string> = { ok: 'success', attention: 'warning', error: 'error', neutral: 'inactive' }
+// The theme's colors, by what they mean (ThemeKey names, so light and dark themes each pick their own).
+const COLOR: Record<Tone, ThemeKey> = { ok: 'success', attention: 'warning', error: 'error', neutral: 'inactive' }
+// A neutral line reads in the text color; only its mark is dimmed.
+const TEXT: Record<Tone, ThemeKey> = { ...COLOR, neutral: 'text' }
 
 async function autoOpen($: EngineInterface): Promise<void> {
   if ((await $.store.get(CLOSED_KEY)) === true) return
@@ -597,7 +717,7 @@ function registerPane(on: On): void {
   })
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
-    const { Box, Button, Link, Text } = $.ui.resolve(e)
+    const { Box, Link, Text } = $.ui.resolve(e)
     const cards = [
       // First: it is what changes while agents work.
       agentsCard(await read($, agents), Date.now()),
@@ -606,41 +726,54 @@ function registerPane(on: On): void {
       tokensCard(await read($, tokensSummary)),
     ]
 
+    // Every card the same: a rounded border in its state's color; a header with its mark and title, and its badge at the
+    // right; what it is for, dimmed; then its lines, each mark in the state's color, details and links indented under the
+    // text. Agents are rows of sprites, a blank line apart.
     const draw = (c: Card) => (
       <Box flexDirection="column" borderStyle="round" borderColor={COLOR[c.tone]} paddingX={1} marginBottom={1}>
-        <Text>
-          <Text color={COLOR[c.tone]} bold>
-            {SYMBOL[c.tone]} {c.title}
+        <Box flexDirection="row" justifyContent="space-between">
+          <Text wrap="truncate-end">
+            <Text color={COLOR[c.tone]} bold>
+              {SYMBOL[c.tone]}
+            </Text>
+            <Text bold>{` ${c.title}`}</Text>
           </Text>
-        </Text>
+          {c.badge && (
+            <Box flexShrink={0} marginLeft={1}>
+              <Text color="subtle">{c.badge}</Text>
+            </Box>
+          )}
+        </Box>
         <Text dimColor wrap="wrap">
           {c.role}
         </Text>
-        <Box flexDirection="column" marginTop={1}>
-          {c.lines.map(l => (
-            <Box flexDirection="column">
-              <Text color={COLOR[l.tone]} wrap="wrap">
-                {SYMBOL[l.tone]} {l.text}
-              </Text>
-              {l.detail && (
-                <Text dimColor wrap="truncate-end">
-                  {'   '}
-                  {l.detail}
+        <Box flexDirection="column" marginTop={1} rowGap={c.lines.some(l => l.agent) ? 1 : 0}>
+          {c.lines.map(l =>
+            l.agentId && l.agent ? (
+              drawAgent($, e, l.agentId, l.agent, l.tone, l.detail, CARD_FRAME)
+            ) : (
+              <Box flexDirection="column">
+                <Text wrap="wrap">
+                  <Text color={COLOR[l.tone]}>{SYMBOL[l.tone]}</Text>
+                  <Text color={TEXT[l.tone]}>{` ${l.text}`}</Text>
                 </Text>
-              )}
-              {l.links?.map(link => (
-                <Text key={link.href}>
-                  {'   '}
-                  <Link href={link.href}>{link.label}</Link>
-                </Text>
-              ))}
-              {l.agentId && (
-                <Button key={`view:${l.agentId}`} plain onPress={safely(() => openAgent($, l.agentId!))}>
-                  {'   see what it is doing ›'}
-                </Button>
-              )}
-            </Box>
-          ))}
+                {(Boolean(l.detail) || Boolean(l.links?.length)) && (
+                  <Box flexDirection="column" paddingLeft={2}>
+                    {l.detail && (
+                      <Text dimColor wrap="truncate-end">
+                        {l.detail}
+                      </Text>
+                    )}
+                    {l.links?.map(link => (
+                      <Text key={link.href}>
+                        <Link href={link.href}>{link.label}</Link>
+                      </Text>
+                    ))}
+                  </Box>
+                )}
+              </Box>
+            ),
+          )}
         </Box>
       </Box>
     )
@@ -648,7 +781,7 @@ function registerPane(on: On): void {
     return (
       <Box flexDirection="column">
         {cards.map(draw)}
-        <Text dimColor wrap="wrap">
+        <Text color="subtle" wrap="wrap">
           Updates by itself. /concordia-ci lists the checks · /concordia-tokens lists the prompts · /concordia-agents opens the full agents view · /concordia-panel reopens this panel.
         </Text>
       </Box>
@@ -656,7 +789,8 @@ function registerPane(on: On): void {
   })
 }
 
-export const register: Register = on => {
+export const register: Register = (on, options) => {
+  animationEnabled = options.animate_sprites !== false
   registerPane(on)
   registerAgents(on)
   registerCi(on)

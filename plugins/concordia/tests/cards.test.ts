@@ -85,6 +85,31 @@ describe('the panel cards', () => {
     expect(agentsCard([{ id: 'a3', description: 'Model', status: 'failed', endedAt: at1405 - 60_000 }], at1405).tone).toBe('error')
   })
 
+  test('agents: the tokens spent beside the time, and nothing when none were counted', () => {
+    const line = (tokens?: number) => agentsCard([{ id: 'a1', description: 'Engine', status: 'running', startedAt: at1405 - 45_000, tokens }], at1405).lines[1]?.text
+    expect(line(12_345)).toBe('Engine: working · 45 s · 12k tok')
+    expect(line(1_400_000)).toBe('Engine: working · 45 s · 1.4M tok')
+    expect(line(undefined)).toBe('Engine: working · 45 s')
+  })
+
+  test('every card states itself in a short badge at the right of its header', () => {
+    expect(ciCard(pr({}), at1405).badge).toBe('PR #65 · green')
+    expect(ciCard(pr({ passed: 3, running: 2 }), at1405).badge).toBe('PR #65 · running')
+    expect(ciCard(pr({ failures: ['Web'] }), at1405).badge).toBe('PR #65 · failed')
+    expect(ciCard(null, at1405).badge).toBeUndefined()
+    expect(decisionsCard([], null).badge).toBe('none')
+    expect(decisionsCard([{ title: 'a' }, { title: 'b', blocks: 'x' }], null).badge).toBe('2 pending')
+    expect(agentsCard([{ id: 'a1', description: 'x', status: 'running' }, { id: 'a2', description: 'y', status: 'completed' }], at1405).badge).toBe('1 at work')
+    expect(agentsCard([{ id: 'a2', description: 'y', status: 'completed' }], at1405).badge).toBe('1 finished')
+    expect(tokensCard({ prompts: 3, last: 12_000, mean: 9_000, aboveMean: false, context: 40_000, meanSteps: 4 }).badge).toBe('last 12k')
+  })
+
+  test('agents: each one carries its sprite role, its state, and its facts with the status in words first', () => {
+    const card = agentsCard([{ id: 'a1', description: 'Plan it', type: 'concordia:planner', status: 'running', model: 'opus', startedAt: at1405 - 45_000, tokens: 12_000 }], at1405)
+    expect(card.lines[1]?.agent).toEqual({ role: 'planner', state: 'working', name: 'Plan it', facts: 'working · opus · 45 s · 12k tok' })
+    expect(agentsCard([{ id: 'a2', description: 'x', status: 'failed' }], at1405).lines[1]?.agent).toMatchObject({ role: 'orchestrator', state: 'failed', facts: 'failed' })
+  })
+
   test('agents: finished ones leave the list; failed ones stay for ten minutes after they end', () => {
     const card = agentsCard(
       [

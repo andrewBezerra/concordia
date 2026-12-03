@@ -1,6 +1,7 @@
 import type { AgentRow, CiState, ProjectCiTime, TokensSummary } from '../../types'
 import type { OpenPr } from './ci-state'
 import type { Decision } from './decisions'
+import { roleOf, stateOf, type SpriteRole, type SpriteState } from './sprites'
 
 // The panel's content without the drawing: one card per feature, with what it does, how it stands now in plain words,
 // and the color of that state.
@@ -9,9 +10,13 @@ export type Tone = 'ok' | 'attention' | 'error' | 'neutral'
 
 export type CardLink = { label: string; href: string }
 
-export type CardLine = { tone: Tone; text: string; detail?: string; agentId?: string; links?: CardLink[] }
+/** An agent drawn as a character: its sprite, its name, and its facts in one line (the state always in words). */
+export type AgentFace = { role: SpriteRole; state: SpriteState; name: string; facts: string }
 
-export type Card = { title: string; role: string; tone: Tone; lines: CardLine[] }
+export type CardLine = { tone: Tone; text: string; detail?: string; agentId?: string; agent?: AgentFace; links?: CardLink[] }
+
+/** A card: its title, a short state at the header's right (the badge), what it is for, and its lines. */
+export type Card = { title: string; badge?: string; role: string; tone: Tone; lines: CardLine[] }
 
 export const SYMBOL: Record<Tone, string> = { ok: '✔', attention: '◐', error: '✘', neutral: '○' }
 
@@ -90,7 +95,13 @@ function openPrLines(openPrs: readonly OpenPr[], state: CiState | null): CardLin
 /** The CI card: the branch's PR, whether checks run, passed or failed; the other open PRs; the mean time and tips; or what is missing. */
 export function ciCard(state: CiState | null, checkedAt: number, times: readonly ProjectCiTime[] = [], problem: string | null = null, project: string | null = null, openPrs: readonly OpenPr[] = []): Card {
   const card = prCard(state, checkedAt, problem)
-  return { ...card, lines: [...card.lines, ...openPrLines(openPrs, state), ...timeLines(times, project)] }
+  return { ...card, ...(state ? { badge: `PR #${state.pr} · ${ciWord(state)}` } : {}), lines: [...card.lines, ...openPrLines(openPrs, state), ...timeLines(times, project)] }
+}
+
+function ciWord(state: CiState): string {
+  if (state.total === 0) return 'no checks'
+  if (state.failures.length > 0) return 'failed'
+  return state.running > 0 ? 'running' : 'green'
 }
 
 function prCard(state: CiState | null, checkedAt: number, problem: string | null): Card {
@@ -118,7 +129,7 @@ function prCard(state: CiState | null, checkedAt: number, problem: string | null
 export function decisionsCard(decisions: readonly Decision[], problem: string | null): Card {
   const base = { title: 'Pending decisions', role: 'What we still have to decide, with what blocks and what carries a risk.' }
   if (problem) return { ...base, tone: 'attention', lines: [{ tone: 'attention', text: problem }] }
-  if (decisions.length === 0) return { ...base, tone: 'ok', lines: [{ tone: 'ok', text: 'No pending decisions.' }] }
+  if (decisions.length === 0) return { ...base, tone: 'ok', badge: 'none', lines: [{ tone: 'ok', text: 'No pending decisions.' }] }
   const lines = decisions.map<CardLine>(d => {
     const facts = [d.blocks && `Blocks: ${d.blocks}`, d.risk && `Risk: ${d.risk}`].filter(Boolean).join(' · ')
     const marks = [d.blocks && 'BLOCKING', d.risk && 'RISK'].filter(Boolean).join(' + ')
@@ -130,7 +141,7 @@ export function decisionsCard(decisions: readonly Decision[], problem: string | 
     }
   })
   const tone = decisions.some(d => d.blocks) ? 'error' : decisions.some(d => d.risk) ? 'attention' : 'neutral'
-  return { ...base, tone, lines }
+  return { ...base, tone, badge: `${decisions.length} pending`, lines }
 }
 
 /** A bar of the given cells, full in the given proportion. */
@@ -150,6 +161,12 @@ function progressOf(a: AgentRow): string {
   const p = a.progress
   const line = `${bar(p.done / p.total)} ${Math.round((100 * p.done) / p.total)}% (${p.done} of ${p.total})`
   return p.step ? `${line} · ${p.step}` : line
+}
+
+/** An agent's facts in one line: its status in words first, then model, time and tokens, each only when known. */
+export function agentFacts(a: AgentRow, now: number): string {
+  const status = STATUS_NAME[a.status] ?? a.status
+  return [status, a.model, a.startedAt ? elapsed(now - a.startedAt) : undefined, a.tokens ? `${shortTokens(a.tokens)} tok` : undefined].filter(Boolean).join(' · ')
 }
 
 /** How long a failed agent stays on the card after it ended. */
@@ -178,9 +195,18 @@ export function agentsCard(agents: readonly AgentRow[], now: number): Card {
   for (const a of agents.filter(x => onCard(x, now))) {
     const model = a.model ? ` (${a.model})` : ''
     const time = a.startedAt ? ` · ${elapsed(now - a.startedAt)}` : ''
-    lines.push({ tone: agentTone(a.status), text: `${a.description}${model}: ${STATUS_NAME[a.status] ?? a.status}${time}`, detail: progressOf(a), agentId: a.id })
+    const tokens = a.tokens ? ` · ${shortTokens(a.tokens)} tok` : ''
+    const status = STATUS_NAME[a.status] ?? a.status
+    lines.push({
+      tone: agentTone(a.status),
+      text: `${a.description}${model}: ${status}${time}${tokens}`,
+      detail: progressOf(a),
+      agentId: a.id,
+      agent: { role: roleOf(a.type), state: stateOf(a.status), name: a.description, facts: agentFacts(a, now) },
+    })
   }
-  return { ...base, tone, lines }
+  const atWork = agents.filter(a => !FINISHED.has(a.status)).length
+  return { ...base, tone, badge: atWork > 0 ? `${atWork} at work` : `${finished} finished`, lines }
 }
 
 /** Tokens in few letters: 950, 12k, 1.4M. */
@@ -202,5 +228,5 @@ export function tokensCard(summary: TokensSummary | null): Card {
     { tone: 'neutral', text: `Context: ${shortTokens(summary.context)} · ${summary.meanSteps.toFixed(1)} steps per prompt` },
   ]
   if (summary.tip) lines.push({ tone: 'attention', text: summary.tip, detail: 'the other suggestions are in /concordia-tokens' })
-  return { ...base, tone: summary.tip && tone === 'ok' ? 'attention' : tone, lines }
+  return { ...base, tone: summary.tip && tone === 'ok' ? 'attention' : tone, badge: `last ${shortTokens(summary.last)}`, lines }
 }
