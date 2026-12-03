@@ -1,5 +1,7 @@
 # Benchmark summary
 
+> Time and turns of the concordia rows cover only the last segment of the run; do not compare them. See README.md.
+
 Success = every hidden acceptance test, every original pre-existing test and every source check passes. Tests the agent added appear only in the `own_suite` columns of `results.csv` and do not affect success.
 
 | Size | Variant | Runs | Success rate | Hidden tests passed | Mean cost (USD) | Mean time (s) | Mean turns | Median tokens | Median cost (USD) |
