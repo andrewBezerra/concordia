@@ -221,6 +221,53 @@ public class GateIntegrationTests : IDisposable
     }
 
     [Fact]
+    public void ReviewPack_numbers_lines_as_in_the_file_and_carries_context_around_the_change()
+    {
+        var original = Enumerable.Range(1, 60).Select(i => $"// line {i}").ToArray();
+        Write("src/Big.cs", string.Join("\n", original) + "\n");
+        Git("add", "-A");
+        Git("commit", "-q", "-m", "big");
+        var changed = original.ToArray();
+        changed[39] = "// line 40 CHANGED";
+        Write("src/Big.cs", string.Join("\n", changed) + "\n");
+
+        var code = ReviewPackCommand.Run([], _root, new StringWriter(), new StringWriter());
+
+        Assert.Equal(0, code);
+        var pack = File.ReadAllText(Path.Combine(_root, ".git", "concordia", "review-pack.md"));
+        Assert.Contains("   40|+// line 40 CHANGED", pack);
+        Assert.Contains("     |-// line 40", pack);
+        Assert.Contains("   25| // line 25", pack);
+        Assert.Contains("   55| // line 55", pack);
+        Assert.DoesNotContain("// line 24", pack);
+        Assert.DoesNotContain("// line 56", pack);
+    }
+
+    [Fact]
+    public void ReviewPack_numbers_untracked_files_from_one_and_falls_back_to_narrow_context_when_the_wide_one_does_not_fit()
+    {
+        var original = Enumerable.Range(1, 80).Select(i => $"// line {i}").ToArray();
+        Write("src/Big.cs", string.Join("\n", original) + "\n");
+        Git("add", "src/Big.cs");
+        Git("commit", "-q", "-m", "big");
+        var changed = original.ToArray();
+        changed[9] = "// X10";
+        changed[69] = "// X70";
+        Write("src/Big.cs", string.Join("\n", changed) + "\n");
+        Write("src/New.cs", "a\nb\nc");
+        var stdout = new StringWriter();
+
+        ReviewPackCommand.Run(["--max-lines", "60"], _root, stdout, new StringWriter());
+
+        var pack = File.ReadAllText(Path.Combine(_root, ".git", "concordia", "review-pack.md"));
+        Assert.Contains("\"truncated\": false", stdout.ToString());
+        Assert.Contains("    1|+a", pack);
+        Assert.Contains("    3|+c", pack);
+        Assert.Contains("   70|+// X70", pack);
+        Assert.Contains("3 line(s) of unchanged code", pack);
+    }
+
+    [Fact]
     public void ReviewPack_says_what_it_left_out_when_the_diff_is_truncated()
     {
         Write("src/A.cs", string.Join("\n", Enumerable.Range(0, 30).Select(i => $"// a{i}")));

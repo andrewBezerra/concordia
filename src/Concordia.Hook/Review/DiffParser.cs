@@ -35,6 +35,47 @@ internal static class DiffParser
         return result;
     }
 
+    /// <summary>
+    /// Rewrites the body of every hunk so each context and added line starts with its line number in the file after the change
+    /// (<c>   42|+code</c>); removed lines get a blank number. Reviewers then read real file line numbers off the pack
+    /// instead of counting from the hunk header. Headers and anything outside a hunk are kept as they are.
+    /// </summary>
+    public static List<string> NumberLines(IEnumerable<string> diffLines)
+    {
+        var result = new List<string>();
+        var next = 0;
+        var inHunk = false;
+        foreach (var line in diffLines)
+        {
+            if (line.StartsWith("diff --git ", StringComparison.Ordinal))
+            {
+                inHunk = false;
+                result.Add(line);
+                continue;
+            }
+
+            if (line.StartsWith("@@", StringComparison.Ordinal))
+            {
+                var plus = line.IndexOf('+', StringComparison.Ordinal);
+                var end = plus < 0 ? -1 : line.IndexOfAny([',', ' '], plus);
+                inHunk = plus >= 0 && end > plus && int.TryParse(line.AsSpan(plus + 1, end - plus - 1), out next);
+                result.Add(line);
+                continue;
+            }
+
+            // "\ No newline at end of file" belongs to the line before it and has no number.
+            if (!inHunk || line.StartsWith('\\'))
+            {
+                result.Add(line);
+                continue;
+            }
+
+            result.Add(line.StartsWith('-') ? $"     |{line}" : $"{next++,5}|{line}");
+        }
+
+        return result;
+    }
+
     /// <summary>Sums added + deleted lines from <c>git diff --numstat</c>; binary files count as zero.</summary>
     public static (List<string> Files, int ChangedLines) NumStat(string numstat)
     {

@@ -15,6 +15,12 @@ internal static class ReviewPackCommand
 {
     private const int MaxUntrackedLines = 400;
 
+    /// <summary>Lines of unchanged code around each hunk, so a reviewer sees the enclosing method without opening the file.</summary>
+    private const int DefaultContext = 15;
+
+    /// <summary>What the pack falls back to when the diff with the full context does not fit in --max-lines.</summary>
+    private const int MinContext = 3;
+
     public static int Run(string[] args, string cwd, TextWriter stdout, TextWriter stderr)
     {
         var baseRef = Option(args, "--base") ?? "HEAD";
@@ -29,7 +35,8 @@ internal static class ReviewPackCommand
 
         var settings = ConfigLoader.Load(repo.Root) ?? Settings.From("custom", new ConcordiaConfig());
 
-        var diff = repo.Git("diff", "--no-color", "--unified=3", baseRef);
+        var context = int.TryParse(Option(args, "--context"), out var ctx) && ctx >= 0 ? ctx : DefaultContext;
+        var diff = repo.Git("diff", "--no-color", $"--unified={context}", baseRef);
         if (!diff.Succeeded)
         {
             stderr.WriteLine($"concordia-hook review-pack: git diff {baseRef} failed: {diff.StdErr.Trim()}");
@@ -53,9 +60,9 @@ internal static class ReviewPackCommand
             changedLines += lines.Length;
             added[file] = lines.ToList();
 
-            untrackedDiff.AppendLine($"diff --git a/{file} b/{file}").AppendLine("new file (untracked)").AppendLine("--- /dev/null").AppendLine($"+++ b/{file}");
+            untrackedDiff.AppendLine($"diff --git a/{file} b/{file}").AppendLine("new file (untracked)").AppendLine("--- /dev/null").AppendLine($"+++ b/{file}").AppendLine($"@@ -0,0 +1,{Math.Min(lines.Length, MaxUntrackedLines)} @@");
             foreach (var line in lines.Take(MaxUntrackedLines)) untrackedDiff.Append('+').AppendLine(line);
-            if (lines.Length > MaxUntrackedLines) untrackedDiff.AppendLine($"+... {lines.Length - MaxUntrackedLines} more line(s)");
+            if (lines.Length > MaxUntrackedLines) untrackedDiff.AppendLine($"\\ ... {lines.Length - MaxUntrackedLines} more line(s) not shown");
         }
 
         files = files.Select(GlobSet.Normalize).Distinct(StringComparer.Ordinal).ToList();
@@ -64,8 +71,19 @@ internal static class ReviewPackCommand
 
         Directory.CreateDirectory(repo.StateDir);
         var packPath = Path.Combine(repo.StateDir, "review-pack.md");
-        var fit = FitDiff(diff.StdOut + untrackedDiff, maxLines);
-        File.WriteAllText(packPath, Render(baseRef, files, changedLines, projects, triage, fit));
+        var fit = FitDiff(DiffParser.NumberLines(Lines(diff.StdOut + untrackedDiff)), maxLines);
+        if (fit.Truncated && context > MinContext)
+        {
+            // A wide context can push a diff over the limit that the change alone would fit in: try again with the narrow one.
+            var narrow = repo.Git("diff", "--no-color", $"--unified={MinContext}", baseRef);
+            if (narrow.Succeeded)
+            {
+                context = MinContext;
+                fit = FitDiff(DiffParser.NumberLines(Lines(narrow.StdOut + untrackedDiff)), maxLines);
+            }
+        }
+
+        File.WriteAllText(packPath, Render(baseRef, files, changedLines, projects, triage, fit, context));
 
         var summary = new ReviewPackSummary
         {
@@ -92,7 +110,7 @@ internal static class ReviewPackCommand
         return 0;
     }
 
-    private static string Render(string baseRef, List<string> files, int changedLines, int projects, TriageResult triage, FittedDiff fit)
+    private static string Render(string baseRef, List<string> files, int changedLines, int projects, TriageResult triage, FittedDiff fit, int context)
     {
         var text = new StringBuilder();
         text.AppendLine("# Concordia review pack").AppendLine();
@@ -109,6 +127,8 @@ internal static class ReviewPackCommand
         foreach (var file in files) text.AppendLine($"- {file}");
 
         text.AppendLine().AppendLine("## Diff").AppendLine();
+        text.AppendLine($"> Each line starts with its **line number in the file after the change** (blank for removed lines): report those numbers, not positions in this pack. Hunks carry {context} line(s) of unchanged code around them, so open a file only when you need code further away.");
+        text.AppendLine();
         if (fit.Truncated)
         {
             text.AppendLine($"> **DIFF TRUNCATED**: {fit.OmittedLines} line(s) are not in this pack. Files cut or left out (read them with `git diff {baseRef} -- <file>`):");
@@ -122,13 +142,18 @@ internal static class ReviewPackCommand
         return text.ToString();
     }
 
-    private sealed record FittedDiff(List<string> Lines, bool Truncated, int OmittedLines, List<string> OmittedFiles);
-
-    /// <summary>Keeps whole files while they fit, so a file is cut in the middle only when it alone is over the limit.</summary>
-    private static FittedDiff FitDiff(string diff, int maxLines)
+    private static List<string> Lines(string diff)
     {
         var lines = diff.Replace("\r\n", "\n").Split('\n').ToList();
         if (lines.Count > 0 && lines[^1].Length == 0) lines.RemoveAt(lines.Count - 1);
+        return lines;
+    }
+
+    private sealed record FittedDiff(List<string> Lines, bool Truncated, int OmittedLines, List<string> OmittedFiles);
+
+    /// <summary>Keeps whole files while they fit, so a file is cut in the middle only when it alone is over the limit.</summary>
+    private static FittedDiff FitDiff(List<string> lines, int maxLines)
+    {
         if (lines.Count <= maxLines) return new FittedDiff(lines, false, 0, []);
 
         var starts = new List<int>();
