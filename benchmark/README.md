@@ -73,9 +73,17 @@ dotnet run benchmark/runner/run.cs -- --variants baseline,concordia --tasks S02,
 ```
 
 Results land in `benchmark/results/<timestamp>/`: `results.csv` (one row per run, including the
-agent's own suite) and `summary.md` (success rate, hidden tests passed, mean cost, time and turns per
-size and per task). Work folders
+agent's own suite), `runs.jsonl` and `summary.md` (success rate, hidden tests passed, mean and median
+cost, median tokens, time and turns per size and per task). Work folders
 of failed runs are kept in the system temp folder for inspection.
+
+**Run log (`runs.jsonl`).** One JSON line per run: `task`, `size`, `kind`, `variant`, `run`, `startedAt`,
+`model` (when `--model` is given), `sessionId`, `outcome` (`pass`, `fail`, `agent_error` or `timeout`),
+`passed`, hidden, visible and source-check counts, `durationSeconds`, `turns`, `costUsd`, `tokens`
+(`input`, `output`, `cacheRead`, `cacheWrite`, `total`) and `byModel` (the same split per model, from
+Claude Code's `modelUsage`, so subagents on another model show up). `results.csv` has the same totals in
+`total_tokens`, `outcome` and `models`. Review rounds and tokens per agent are not in the headless output
+of Claude Code, so they are not recorded. This is the benchmark's slice of the run log in issue #18.
 
 **Cost and safety.** Each run is a full agent session. A complete run (5 tasks × 3 variants × 3 runs)
 is 45 sessions. Runs use `--permission-mode bypassPermissions` inside throwaway copies, so run the
