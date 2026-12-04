@@ -18,7 +18,7 @@ test('the clock runs only with the setting on, a sprite pane on screen and an ag
   expect(animates({ enabled: true, shownPanes: 1, working: 0 })).toBe(false)
 })
 
-type World = { shown: boolean; status: string; deny?: string; refuse?: boolean }
+type World = { shown: boolean; status: string; deny?: string; refuse?: boolean; throws?: boolean }
 
 const refresh = ($: any) => $.command.run({ command: 'concordia-agents', args: '' })
 
@@ -30,7 +30,11 @@ async function animated($: any, on: any, world: World) {
   const clock = mock.clock(refusing(on, world))
   mock.store(on)
   const blits: { requestId: string; key: string }[] = []
-  on('ui.blit', (_$: any, e: any) => (blits.push({ requestId: e.requestId, key: e.key }), { value: world.deny ? { deny: world.deny } : {} }))
+  on('ui.blit', (_$: any, e: any) => {
+    blits.push({ requestId: e.requestId, key: e.key })
+    if (world.throws) throw new Error('blit failed')
+    return { value: world.deny ? { deny: world.deny } : {} }
+  })
   on('ui.panes', (): any => ({ value: [{ id: 'concordia-panel', title: 'Concordia', isShown: world.shown, isFocused: false, isPlaced: true }] }))
   on('ui.open', () => ({ value: { isPlaced: true } }))
   on('agent.list', (): any => ({ value: [{ id: 'a1', description: 'Plan it', type: 'concordia:planner', status: world.status }] }))
@@ -80,6 +84,12 @@ test('a sprite with no Raster mounted (an Svg surface, the narrow icon) stops th
   await clock.advance(2_000)
   expect(blits.length).toBe(1)
   await refresh($)
+  await clock.advance(2_000)
+  expect(blits.length).toBe(1)
+})
+
+test('a blit that throws counts as not taken, so the clock stops as for a denied blit', async ($, on) => {
+  const { clock, blits } = await animated($, on, { shown: true, status: 'running', throws: true })
   await clock.advance(2_000)
   expect(blits.length).toBe(1)
 })

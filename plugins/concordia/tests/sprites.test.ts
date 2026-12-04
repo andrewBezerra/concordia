@@ -14,7 +14,7 @@ const fromBase64 = (text: string) => {
 }
 
 describe('the sprites', () => {
-  test('every role, state and frame is 16 by 16, in palette letters only', () => {
+  test('every role, state and frame is 12 by 12, in palette letters only', () => {
     for (const { role, state, frame } of every) {
       const grid = sprite(role, state, frame)
       expect(grid).toHaveLength(SIZE)
@@ -25,18 +25,53 @@ describe('the sprites', () => {
     }
   })
 
+  test('the grid is 12 by 12, drawn as 12 columns by 6 rows of half blocks, with 4 working frames and 1 of the others', () => {
+    expect(SIZE).toBe(12)
+    expect(RASTER).toEqual({ columns: 12, rows: 6 })
+    expect(FRAMES).toEqual({ idle: 1, working: 4, done: 1, failed: 1 })
+  })
+
+  test('the four working frames differ for every role, and the motion is in the tool on the right', () => {
+    for (const role of ROLES) {
+      const frames = [0, 1, 2, 3].map(f => sprite(role, 'working', f))
+      expect(new Set(frames.map(g => g.join('\n'))).size).toBe(4)
+      const tools = frames.map(g => g.map(r => r.slice(6)).join('\n'))
+      expect(new Set(tools).size).toBe(4)
+    }
+  })
+
+  test('done shows a green tick and failed a red cross in the top right corner, the same for every role', () => {
+    const corner = (role: SpriteRole, state: SpriteState) => sprite(role, state).slice(0, 3).map(r => r.slice(9, 12))
+    const colors = (rows: string[]) => rows.flatMap(r => [...r]).filter(l => l !== '.').map(l => PALETTE[l]!)
+    const green = (c: number) => ((c >> 8) & 255) > ((c >> 16) & 255) && ((c >> 8) & 255) > (c & 255)
+    const red = (c: number) => ((c >> 16) & 255) > ((c >> 8) & 255) && ((c >> 16) & 255) > (c & 255)
+    for (const role of ROLES) {
+      expect(corner(role, 'done')).toEqual(corner('planner', 'done'))
+      expect(corner(role, 'failed')).toEqual(corner('planner', 'failed'))
+    }
+    expect(corner('planner', 'done')).not.toEqual(corner('planner', 'failed'))
+    expect(colors(corner('planner', 'done')).some(green)).toBe(true)
+    expect(colors(corner('planner', 'failed')).some(red)).toBe(true)
+    expect(colors(corner('planner', 'idle')).some(green)).toBe(false)
+  })
+
+  test('the test author holds a tube whose liquid is red when the work failed', () => {
+    const redBelowCorner = (state: SpriteState) =>
+      sprite('test-author', state).slice(3).some(r => [...r.slice(6)].some(l => l !== '.' && ((PALETTE[l]! >> 16) & 255) > ((PALETTE[l]! >> 8) & 255) + 60))
+    expect(redBelowCorner('failed')).toBe(true)
+    expect(redBelowCorner('working')).toBe(false)
+  })
+
   test('the roles and states differ from each other, and work moves', () => {
     const drawn = new Set(every.map(({ role, state, frame }) => sprite(role, state, frame).join('\n')))
     expect(drawn.size).toBe(every.length)
-    expect(FRAMES.working).toBeGreaterThanOrEqual(2)
-    expect(FRAMES.working).toBeLessThanOrEqual(4)
     // Frames wrap around.
     expect(sprite('planner', 'working', FRAMES.working)).toEqual(sprite('planner', 'working', 0))
     expect(sprite('planner', 'idle', 7)).toEqual(sprite('planner', 'idle', 0))
   })
 
-  test('the palette is short, with a dark outline and a light highlight', () => {
-    expect(Object.keys(PALETTE).length).toBeLessThanOrEqual(8)
+  test('the palette is small (the approved design has 19 colors), with a dark outline and a light highlight', () => {
+    expect(Object.keys(PALETTE).length).toBeLessThanOrEqual(20)
     const light = (c: number) => ((c >> 16) & 255) + ((c >> 8) & 255) + (c & 255)
     expect(light(PALETTE.o!)).toBeLessThan(150)
     expect(light(PALETTE.w!)).toBeGreaterThan(650)
@@ -85,7 +120,7 @@ describe('the SVG and the narrow icon', () => {
       const svg = toSvg(sprite(role, state, frame))
       expect(svg.startsWith('<svg ')).toBe(true)
       expect(svg).toContain('shape-rendering="crispEdges"')
-      expect(svg).toContain('width="48"')
+      expect(svg).toContain('width="36"')
       expect(svg.length).toBeLessThan(131_072 / 4)
     }
   })

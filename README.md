@@ -26,7 +26,13 @@ unavoidable, keeps the process proportional to the task, and measures the result
 The hooks are a single native binary (C#, Native AOT): a few milliseconds per call and nothing to
 install besides Claude Code (2.1.287 or later for the panel; `gh` is optional, for its CI card). A .NET preset ships built in; other stacks work through `concordia.json`.
 
-> Status: early (0.5). The benchmark numbers will be published in this README once collected.
+> Status: early (0.6). The benchmark numbers will be published in this README once collected.
+
+## What's new in 0.6
+
+- **[Smaller agents at their desks.](#the-panel)** Each subagent in the panel is a 12×12 character (6 terminal rows, was
+  8) with the tool of its trade: a moving line chart for the planner, a book turning its pages for the reviewer, a
+  bubbling test tube for the test author, and a conductor with a baton for the main session.
 
 ## What's new in 0.5.1
 
@@ -132,8 +138,10 @@ Only `title` is required; `url` must be https, and is where the decision is desc
 approximation of the price tables, not a bill. The history is kept across sessions and projects, in Claude Code's plugin store. Of each prompt's text, only the first 40
 characters are stored, whitespace collapsed; those can still hold whatever you typed. `/concordia-tokens clear` deletes it.
 
-**Agents.** Each subagent is a small pixel-art character beside its facts: the planner, the reviewer and the test author
-each have their own, and any other agent type gets the main session's. On the terminal it is drawn in half blocks; in the
+**Agents.** Each subagent is a small pixel-art character (12×12, 12 columns by 6 rows on the terminal) at a desk beside its
+facts, with the tool of its trade: the planner watches a line chart move on a monitor, the reviewer turns the pages of a
+book, the test author has a bubbling test tube, and the main session, which any other agent type also gets, is a
+conductor with a baton. A finished agent shows a green check, a failed one a red cross. On the terminal it is drawn in half blocks; in the
 desktop app and the other surfaces, as an image that says its role and state. Below 60 usable columns it becomes a
 two-character icon. Its state is always written in words too. The characters of the agents at work move, four frames a
 second, only while the panel or `/concordia-agents` is on screen; turn that off with the plugin's `animate_sprites` option

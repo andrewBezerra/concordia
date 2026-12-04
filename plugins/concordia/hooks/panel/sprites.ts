@@ -1,4 +1,4 @@
-// The agents' pixel art: one 16×16 character per role, drawn from a short fixed palette, in four states. Plain functions
+// The agents' pixel art: one 12×12 character per role, drawn from a short fixed palette, in four states. Plain functions
 // only: the grid, its terminal cells (half blocks, two pixels per cell) and its SVG. The art is original to this plugin.
 
 /** Who the sprite is: the plugin's three agents, and the main session for any other agent type. */
@@ -6,10 +6,10 @@ export type SpriteRole = 'planner' | 'reviewer' | 'test-author' | 'orchestrator'
 
 export type SpriteState = 'idle' | 'working' | 'done' | 'failed'
 
-/** Sixteen rows of sixteen palette letters; `.` is transparent. */
+/** Twelve rows of twelve palette letters; `.` is transparent. */
 export type Grid = readonly string[]
 
-export const SIZE = 16
+export const SIZE = 12
 
 /**
  * The whole palette. A dark outline and a light highlight around every shape, so a sprite reads on a light theme (the
@@ -17,131 +17,135 @@ export const SIZE = 16
  */
 export const PALETTE: Readonly<Record<string, number>> = {
   o: 0x1e1b2e, // outline
-  w: 0xf5f3ea, // highlight
-  s: 0xe8b07a, // skin
+  w: 0xf5f3ea, // highlight, paper
+  W: 0xcfc9b8, // a page in the air
+  k: 0x14161f, // screen
+  l: 0x8b8a96, // metal: stand, rack, baton, glasses
+  d: 0x7a5a3c, // desk
+  s: 0xf0c8a0, // skin
+  S: 0xa8693f, // skin
+  h: 0x5a3a24, // hair
+  n: 0x26222c, // hair, tailcoat
+  a: 0xb4542c, // hair
+  x: 0xc9c8d2, // grey hair
   b: 0x3d7be0, // planner
   r: 0xe0564a, // reviewer, failure
   g: 0x3fb76a, // test author, success
   y: 0xf2c23a, // gold
   p: 0x8a5cd6, // orchestrator
+  c: 0x5ec8e0, // chart line
+  K: 0x1f3a66, // chart area
 }
 
 /** How many frames each state has; only work moves. */
-export const FRAMES: Readonly<Record<SpriteState, number>> = { idle: 1, working: 2, done: 1, failed: 1 }
+export const FRAMES: Readonly<Record<SpriteState, number>> = { idle: 1, working: 4, done: 1, failed: 1 }
 
-// The body every role shares; `C` takes the role's color.
-const BODY: Grid = [
-  '................',
-  '.....oooooo.....',
-  '....oCCCCCCo....',
-  '...oCwCCCCCCo...',
-  '...oCCCCCCCCo...',
-  '...oossssssoo...',
-  '...osossssoso...',
-  '...osssssssso...',
-  '....ossoosso....',
-  '.....oooooo.....',
-  '....oCCCCCCo....',
-  '...oCCwCCCCCo...',
-  '...oCCCCCCCCo...',
-  '...oCCCCCCCCo...',
-  '....oCCooCCo....',
-  '....ooo..ooo....',
-]
+// Each character is a person on the left (columns 0–5) and the tool of the trade on the right (columns 6–11), at a desk.
 
-const COLOR: Readonly<Record<SpriteRole, string>> = { planner: 'b', reviewer: 'r', 'test-author': 'g', orchestrator: 'p' }
+const SHIRT: Readonly<Record<SpriteRole, string>> = { planner: 'b', reviewer: 'r', 'test-author': 'g', orchestrator: 'p' }
+const HAIR: Readonly<Record<SpriteRole, string>> = { planner: 'h', reviewer: 'n', 'test-author': 'a', orchestrator: 'x' }
+const SKIN: Readonly<Record<SpriteRole, string>> = { planner: 's', reviewer: 'S', 'test-author': 's', orchestrator: 'S' }
 
-// What each role holds, drawn over the body; `.` keeps what is beneath. Work lifts it by one pixel every other frame.
-const PROP: Readonly<Record<SpriteRole, Grid>> = {
-  // A sheet with a plan on it.
-  planner: [
-    '................',
-    '................',
-    '................',
-    '................',
-    '................',
-    '................',
-    '................',
-    '................',
-    '................',
-    '................',
-    '...........ooooo',
-    '...........owwwo',
-    '...........obbwo',
-    '...........owbbo',
-    '...........ooooo',
-    '................',
-  ],
-  // A magnifying glass.
-  reviewer: [
-    '................',
-    '................',
-    '................',
-    '................',
-    '................',
-    '................',
-    '................',
-    '................',
-    '............ooo.',
-    '...........owwwo',
-    '...........owywo',
-    '...........owwwo',
-    '............ooo.',
-    '...........o....',
-    '................',
-    '................',
-  ],
-  // A flask.
-  'test-author': [
-    '................',
-    '................',
-    '................',
-    '................',
-    '................',
-    '................',
-    '................',
-    '................',
-    '............oo..',
-    '............ow..',
-    '...........owwo.',
-    '..........oggggo',
-    '..........ogwggo',
-    '..........oggggo',
-    '...........oooo.',
-    '................',
-  ],
-  // A conductor's baton.
-  orchestrator: [
-    '................',
-    '................',
-    '................',
-    '................',
-    '................',
-    '................',
-    '................',
-    '..............w.',
-    '.............o..',
-    '............o...',
-    '...........o....',
-    '................',
-    '................',
-    '................',
-    '................',
-    '................',
-  ],
+function person(role: SpriteRole): string[] {
+  const h = HAIR[role]
+  const s = SKIN[role]
+  const C = SHIRT[role]
+  const g = [
+    '......', '.oooo.', `o${h}${h}${h}${h}o`, `o${h}${s}${s}${s}o`, `ok${s}k${s}o`, `o${s}${s}${s}${s}o`,
+    '.oooo.', `o${C}${C}${C}${C}o`, `o${C}w${C}${C}o`, `o${C}${C}${C}${C}o`, `o${C}${C}${C}${C}o`, 'dddddd',
+  ]
+  if (role === 'planner') g[0] = '...o..'
+  // The reviewer's glasses.
+  if (role === 'reviewer') g[4] = `oklk${s}o`
+  if (role === 'test-author') {
+    g[1] = `.o${h}${h}o.`
+    g[5] = `${h}${s}${s}${s}${s}${h}`
+  }
+  // The conductor: wild grey hair, a tailcoat and a bow tie.
+  if (role === 'orchestrator') {
+    g[0] = `.${h}.${h}${h}.`
+    g[1] = `${h}oooo${h}`
+    g[7] = 'onppno'
+    g[8] = 'onwwno'
+    g[9] = 'onwwno'
+    g[10] = 'onnnno'
+  }
+  return g
 }
 
-// The orchestrator's crown, over its head.
-const CROWN: Grid = ['.....y.yy.y.....', '.....yyyyyy.....']
+function put(g: string[], y: number, x: number, letter: string): void {
+  const row = g[y]
+  if (row === undefined || x < 0 || x >= row.length) return
+  g[y] = row.slice(0, x) + letter + row.slice(x + 1)
+}
 
-// At work the eyes look at what the hands hold.
-const FOCUSED_EYES: Grid = ['', '', '', '', '', '', '...ossossssoo...']
+// The heights of the planner's line chart, one per column; work slides it left by one column a frame.
+const SERIES = [0, 2, 1, 3]
 
-// A spark on the free side, away from every prop: the second frame of work.
-const SPARK: Grid = ['', '', '', '', '', '', '', '', '.y..............', 'y.y.............', '.y..............']
+// The page of the reviewer's book in the air, per frame of work: lifting on the right, upright, landing on the left.
+const PAGE: readonly (readonly [number, number][])[] = [[], [[6, 4], [6, 5], [5, 4]], [[4, 3], [5, 3], [6, 3]], [[6, 0], [6, 1], [5, 1]]]
 
-const DONE_BADGE: Grid = ['..........oooooo', '..........ogggwo', '..........owgwgo', '..........ogwggo', '..........oooooo']
-const FAILED_BADGE: Grid = ['..........oooooo', '..........owrrwo', '..........orwwro', '..........owrrwo', '..........oooooo']
+// The test tube's bubble per frame of work: rising through the liquid, then out of the mouth.
+const BUBBLE: readonly (readonly [number, number, 'w' | 'L'])[] = [[7, 3, 'w'], [6, 2, 'w'], [5, 3, 'w'], [1, 2, 'L']]
+
+// The conductor's baton from the right hand: up-right, up, up-right, right; and lowered when idle.
+const BATON: readonly (readonly [number, number][])[] = [
+  [[6, 1], [5, 2], [4, 3]],
+  [[6, 0], [5, 0], [4, 0]],
+  [[6, 1], [5, 2], [4, 3]],
+  [[7, 1], [7, 2], [7, 3]],
+  [[9, 0], [10, 1], [10, 2]],
+]
+
+// The same mark for every role when an agent ends, in the top right corner, on a dark tile so it covers what is beneath.
+const BADGE: Readonly<Partial<Record<SpriteState, Grid>>> = { done: ['oog', 'gog', 'ogo'], failed: ['ror', 'oro', 'ror'] }
+
+function tool(role: SpriteRole, state: SpriteState, f: number): string[] {
+  const g = Array.from({ length: SIZE - 1 }, () => '......').concat('dddddd')
+  const working = state === 'working'
+  if (role === 'planner') {
+    // A monitor with a line chart.
+    const heights = [0, 1, 2, 3].map(i => (state === 'idle' ? 0 : SERIES[(i + f) % SERIES.length]!))
+    const line = state === 'idle' ? 'l' : 'c'
+    const row = (y: number) => heights.map(h => (3 - y === h ? line : 3 - y < h ? 'K' : 'k')).join('')
+    ;['oooooo', `o${row(0)}o`, `o${row(1)}o`, `o${row(2)}o`, `o${row(3)}o`, 'oooooo', '..ll..', '..ll..', '..ll..', '.llll.'].forEach((r, i) => (g[i + 1] = r))
+  }
+  if (role === 'reviewer') {
+    // A book, closed while idle; open with lines of text otherwise, a page turning at work.
+    if (state === 'idle') {
+      g[9] = 'rrrrrr'
+      g[10] = 'rwwwwr'
+    } else {
+      g[7] = 'wwwwww'
+      g[8] = 'wlwwlw'
+      g[9] = 'wlwwlw'
+      g[10] = 'rrrrrr'
+    }
+    if (working) for (const [y, x] of PAGE[f]!) put(g, y, x, 'W')
+  }
+  if (role === 'test-author') {
+    // A test tube in a rack; the liquid turns red when the agent fails.
+    const L = state === 'failed' ? 'r' : 'g'
+    ;['.oooo.', '.ow.o.', '.ow.o.', `.o${L}${L}o.`, `.o${L}${L}o.`, `.o${L}${L}o.`, '..oo..', '.llll.', '.l..l.'].forEach((r, i) => (g[i + 2] = r))
+    if (working) {
+      const [y, x, letter] = BUBBLE[f]!
+      put(g, y, x, letter === 'L' ? L : letter)
+    }
+  }
+  if (role === 'orchestrator') {
+    // The hand, the baton with a white tip, and a note rising while the music plays.
+    const pose = state === 'idle' ? 4 : working ? f : 1
+    const baton = BATON[pose]!
+    put(g, pose === 4 ? 9 : 7, 0, 's')
+    baton.forEach(([y, x], i) => put(g, y, x, i === baton.length - 1 ? 'w' : 'l'))
+    if (working) {
+      put(g, 4 - f, 4, 'y')
+      put(g, 3 - f, 5, 'y')
+    }
+  }
+  BADGE[state]?.forEach((r, y) => [...r].forEach((letter, x) => put(g, y, x + 3, letter)))
+  return g
+}
 
 /** The role for an agent type: the plugin's own agents by name (with or without the plugin prefix), the rest the main session's. */
 export function roleOf(type: string | undefined): SpriteRole {
@@ -160,28 +164,11 @@ export function stateOf(status: string): SpriteState {
   return 'idle'
 }
 
-function overlay(base: string[], layer: Grid, dy = 0): void {
-  layer.forEach((row, y) => {
-    const at = y + dy
-    if (at < 0 || at >= SIZE) return
-    const line = base[at]!.split('')
-    for (let x = 0; x < row.length && x < SIZE; x++) if (row[x] !== '.') line[x] = row[x]!
-    base[at] = line.join('')
-  })
-}
-
 /** The sprite of a role in a state, at a frame (wrapped to the state's frames). */
 export function sprite(role: SpriteRole, state: SpriteState, frame = 0): Grid {
   const f = ((frame % FRAMES[state]) + FRAMES[state]) % FRAMES[state]
-  const grid = BODY.map(row => row.replaceAll('C', COLOR[role]))
-  if (role === 'orchestrator') overlay(grid, CROWN)
-  const lifted = state === 'working' && f === 1
-  if (state === 'working') overlay(grid, FOCUSED_EYES)
-  overlay(grid, PROP[role], lifted ? -1 : 0)
-  if (lifted) overlay(grid, SPARK)
-  if (state === 'done') overlay(grid, DONE_BADGE)
-  if (state === 'failed') overlay(grid, FAILED_BADGE)
-  return grid
+  const right = tool(role, state, f)
+  return person(role).map((row, y) => row + right[y]!)
 }
 
 // ---- The terminal: a Raster of half blocks, the top pixel in the foreground and the bottom one in the background.
