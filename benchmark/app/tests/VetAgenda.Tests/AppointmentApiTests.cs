@@ -53,7 +53,7 @@ public sealed class AppointmentApiTests : IDisposable
     {
         await _app.ScheduleAsync(1, Tomorrow10);
 
-        var response = await _app.ScheduleAsync(2, Tomorrow10);
+        var response = await _app.ScheduleAsync(2, Tomorrow10, petName: "Mia");
 
         Assert.Equal(HttpStatusCode.Created, response.StatusCode);
     }

@@ -37,11 +37,18 @@ Concordia and with Superpowers on the same tasks, small and large.
 | L02 | large | feature | Working hours changed through an API-key protected endpoint, scheduling rule and availability endpoint |
 | L03 | large | feature | Recurring appointment series (all or nothing, midnight-spanning conflicts) and a daily limit that also changes single bookings |
 | L04 | large | feature | Cancellation and a waitlist that fills freed slots (FIFO with skipping, case-insensitive duplicates, error mapping) |
+| H01 | large | feature | A pet cannot be booked in two places (overlap plus a 15-minute gap between veterinarians, across midnight) |
+| H02 | large | feature | Owner cancellation with a management code that must not leak, and a lockout after 5 wrong codes |
+| H03 | large | feature | No-show tracking and an owner block whose numbers are only in `docs/clinic-policies.md` (task overlay) |
 
 L03 and L04 were added because every run of the first five tasks passed, so the benchmark could not
 show whether a token saving costs quality. Each has traps that a quick reading misses and a
 reference solution in `tasks/<id>/reference/src` (files laid over the base app's `src`); `sanity.sh`
 proves the hidden tests fail on the base app and pass with the reference.
+
+H01-H03 were written to be tasks where one unverified pass tends to fail (edge cases over several methods, a security-sensitive change, a rule
+whose numbers live in a doc). Each has hidden tests and a reference solution like L03 and L04. A task folder may hold an `overlay/` folder, laid
+over the app before the run (H03 uses it for `docs/`). First results: `results/baseline-erra-2026-12-04/`, where both variants passed every run.
 
 The agent never sees the hidden tests. Prompts state the full contract (routes, status codes,
 error codes), so a failure means the implementation is wrong, not that the test guessed a name.

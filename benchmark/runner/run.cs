@@ -127,6 +127,14 @@ RunResult RunOne(BenchTask task, Variant variant, int run)
     var work = Path.Combine(Path.GetTempPath(), "concordia-bench", $"{stamp}-{task.Id}-{variant.Name}-{run}");
     var app = Path.Combine(work, "app");
     Paths.Copy(Path.Combine(bench, "app"), app);
+    foreach (var taskDir in Directory.GetDirectories(Path.Combine(bench, "tasks"), task.Id + "-*"))
+    {
+        var overlay = Path.Combine(taskDir, "overlay");
+        if (Directory.Exists(overlay))
+        {
+            Paths.Copy(overlay, app);
+        }
+    }
 
     Shell.Run("git", ["init", "-q"], app);
     Shell.Run("git", ["add", "-A"], app);

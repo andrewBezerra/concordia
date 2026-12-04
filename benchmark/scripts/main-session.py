@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Main-session cost analysis of the large-task benchmark runs (L01-L04).
+"""Main-session cost analysis of the benchmark runs (L01-L04, H01-H03).
 
 No AI runs: reads the session transcripts Claude Code kept (`<projects>/<dir>/<session>.jsonl`, subagents
 under `<session>/subagents/`) and, for the MAIN session only, reports turns, cost split, context size,
@@ -24,7 +24,7 @@ PRICE = {
     "claude-opus-5-5": (5.0, 25.0, 0.257, 4.84),
     "claude-sonnet-5-5": (2.0, 10.0, 0.2, 2.5),
 }
-DIR_RE = re.compile(r"concordia-bench-(\d{8}-\d{6})-(L\d\d)-(baseline|concordia)-(\d)-app$")
+DIR_RE = re.compile(r"concordia-bench-(\d{8}-\d{6})-([LH]\d\d)-(baseline|concordia)-(\d)-app$")
 FAIL_RE = re.compile(r"Com falha!|Falha!|Failed!|Com falha:\s+[1-9]|Failed:\s+[1-9]|error (CS|MSB|NU)\d+|Build FAILED|Compila..o com falha", re.I)
 PHASES = ["triage", "briefing", "wait/poll", "implement", "build/test", "review", "fix after review", "final report"]
 
@@ -285,7 +285,7 @@ def build_tables(runs):
 
     out += ["## Medians", ""]
     rows = []
-    for t in ["L01", "L02", "L03", "L04", "all"]:
+    for t in ["L01", "L02", "L03", "L04", "H01", "H02", "H03", "all"]:
         for v in ["baseline", "concordia"]:
             g = [r for r in prim if r["variant"] == v and (t == "all" or r["task"] == t)]
             c = lambda k: med(r["costSplit"][k] for r in g)
