@@ -18,12 +18,19 @@ internal static partial class CleanupCommand
     private const long MaxLogBytes = 256 * 1024;
 
     public static int Run(string[] args, HookInput input, TextWriter stdout) =>
-        Run(args.Length > 0 && args[0] == "end", input, stdout, ClaudePid(), ProcessTable.Capture);
+        Run(args.Length > 0 && args[0] == "end", input, stdout, ClaudePid(), ProcessTable.Capture, WorktreeCleanup.GhPullRequest);
 
     /// <param name="sessionEnd">SessionEnd: also stop this repository's fsmonitor daemons, whatever is running.</param>
     /// <param name="anchorPid">Claude Code's process: whatever still descends from it is Claude Code's to manage.</param>
     /// <param name="capture">Reads the process table (a seam for tests).</param>
-    internal static int Run(bool sessionEnd, HookInput input, TextWriter stdout, int? anchorPid, Func<List<ProcessSnapshot>> capture)
+    /// <param name="pullRequest">Asks <c>gh</c> for a branch's pull request (a seam for tests); null skips the worktree removal.</param>
+    internal static int Run(
+        bool sessionEnd,
+        HookInput input,
+        TextWriter stdout,
+        int? anchorPid,
+        Func<List<ProcessSnapshot>> capture,
+        Func<string, string, PullRequestInfo?>? pullRequest = null)
     {
         var sessionId = input.SessionId;
         if (string.IsNullOrEmpty(sessionId) || !SafeSessionId().IsMatch(sessionId)) return 0;
@@ -58,6 +65,11 @@ internal static partial class CleanupCommand
 
         // At the session's end, the daemons still left are other repositories' (or a removed worktree's).
         var daemonsLeft = sessionEnd ? Math.Max(0, plan.Fsmonitor.Count - stoppedDaemons.Count) : plan.Fsmonitor.Count;
+        if (sessionEnd && settings.Worktrees && repo is not null && pullRequest is not null)
+        {
+            WorktreeCleanup.Run(repo, [input.WorkingDirectory], dryRun: false, sessionId, capture, pullRequest);
+        }
+
         var message = Describe(killed, plan.Kept, stoppedDaemons, daemonsLeft, sessionEnd);
         if (message is null) return 0;
 
@@ -187,7 +199,7 @@ internal static partial class CleanupCommand
     }
 
     /// <summary>SessionEnd output reaches nobody, so every cleanup also goes to a log beside the gate's state.</summary>
-    private static void Log(Repo? repo, string hookEvent, string sessionId, string message)
+    internal static void Log(Repo? repo, string hookEvent, string sessionId, string message)
     {
         if (repo is null) return;
         try

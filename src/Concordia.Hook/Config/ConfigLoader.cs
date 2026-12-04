@@ -97,6 +97,7 @@ internal static class ConfigLoader
         {
             Enabled = user.Cleanup?.Enabled ?? preset.Cleanup?.Enabled,
             Keep = user.Cleanup?.Keep ?? preset.Cleanup?.Keep,
+            Worktrees = user.Cleanup?.Worktrees ?? preset.Cleanup?.Worktrees,
         },
     };
 

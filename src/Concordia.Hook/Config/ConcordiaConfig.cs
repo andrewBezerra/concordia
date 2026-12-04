@@ -68,4 +68,7 @@ internal sealed class CleanupOptions
 
     /// <summary>Patterns (<c>*</c>, <c>?</c>) of processes never stopped. Replaces the default list; [] keeps nothing.</summary>
     public List<string>? Keep { get; set; }
+
+    /// <summary>Remove the worktrees whose pull request is merged and that hold nothing new. On by default.</summary>
+    public bool? Worktrees { get; set; }
 }
