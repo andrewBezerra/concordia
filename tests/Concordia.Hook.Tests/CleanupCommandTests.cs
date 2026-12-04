@@ -12,7 +12,9 @@ public class CleanupCommandTests : IDisposable
 
     public void Dispose()
     {
-        File.Delete(CleanupCommand.ReminderPath(_session));
+        // The reminder's folder exists only once some test has written a reminder; test order varies.
+        var reminder = CleanupCommand.ReminderPath(_session);
+        if (File.Exists(reminder)) File.Delete(reminder);
         Directory.Delete(_dir, recursive: true);
     }
 
@@ -114,7 +116,9 @@ public class CleanupIntegrationTests : IDisposable
             }
         }
 
-        File.Delete(CleanupCommand.ReminderPath(_session));
+        // The reminder's folder exists only once some test has written a reminder; test order varies.
+        var reminder = CleanupCommand.ReminderPath(_session);
+        if (File.Exists(reminder)) File.Delete(reminder);
         Directory.Delete(_dir, recursive: true);
     }
 
