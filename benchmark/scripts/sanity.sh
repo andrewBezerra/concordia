@@ -21,6 +21,7 @@ for task in "$bench"/tasks/*/; do
 
   dir="$work/$id"
   cp -r "$bench/app" "$dir"
+  [ -d "$task/overlay" ] && cp -r "$task/overlay/." "$dir/"
   rm -rf "$dir"/src/*/bin "$dir"/src/*/obj "$dir"/tests/*/bin "$dir"/tests/*/obj
   mkdir -p "$dir/tests/VetAgenda.Tests/Hidden/$id"
   cp "$bench/tasks/_shared/"*.cs "$dir/tests/VetAgenda.Tests/Hidden/"
@@ -50,6 +51,7 @@ for task in "$bench"/tasks/*/; do
 
   dir="$work/$id-ref"
   cp -r "$bench/app" "$dir"
+  [ -d "$task/overlay" ] && cp -r "$task/overlay/." "$dir/"
   rm -rf "$dir"/src/*/bin "$dir"/src/*/obj "$dir"/tests/*/bin "$dir"/tests/*/obj
   cp -r "$task/reference/src/." "$dir/src/"
   mkdir -p "$dir/tests/VetAgenda.Tests/Hidden/$id"
