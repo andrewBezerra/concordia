@@ -1,0 +1,8 @@
+Review merge: 1 answer(s), 2 finding(s), 0 invalid
+* [medium 0.8] src/VetAgenda.Api/Infrastructure/InMemoryRepositories.cs:40 Workload Add is a non-atomic read-modify-write, so concurrent bookings lose minutes (general)
+    scenario: The tracker is a singleton, and AppointmentService is scoped, so requests run in parallel. Two requests for veterinarian 1 on the same day both read current=30. One writes 30+30 and the other writes 30+45. The last write wins, so one booking's minutes are lost. The workload endpoint then under-reports for good, because the appointment itself was saved.
+    fix: Use `_minutes.AddOrUpdate((veterinarianId, day), minutes, (_, current) => current + minutes);`.
+  [low 0.5] src/VetAgenda.Api/Domain/AppointmentService.cs:56 The whole duration is credited to the UTC start day (domain)
+    scenario: An appointment that starts at 23:30 UTC and lasts 60 minutes adds all 60 minutes to that day, and none to the next day. The workload for the second day is therefore under-reported. The UTC day also differs from the local clinic day.
+    fix: Split the minutes across the days the appointment spans. Alternatively, compute the workload from the stored appointments, which also avoids a second source of truth.
+Verdict: changes_requested (1 blocking, marked *)

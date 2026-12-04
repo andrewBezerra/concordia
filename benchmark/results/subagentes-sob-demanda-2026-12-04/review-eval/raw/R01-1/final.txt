@@ -1,0 +1,5 @@
+Review merge: 1 answer(s), 1 finding(s), 0 invalid
+* [high 0.97] src/VetAgenda.Api/Endpoints/AdminEndpoints.cs:14 Cancel endpoint is registered outside the admin group, so the key filter does not protect it (security)
+    scenario: The cancel route is mapped with app.MapPost("/admin/appointments/{id}/cancel") instead of admin.MapPost(...). AdminKeyFilter is attached only to the group, so it never runs for this route. Anyone who knows or guesses an appointment id can POST to it with no X-Admin-Key header and cancel the appointment. The tests miss this because they only send the cancel request with a valid key. No test calls cancel without a key.
+    fix: Change it to admin.MapPost("/appointments/{id:guid}/cancel", ...). Add tests for cancel with no key and with a wrong key, both expecting 401.
+Verdict: changes_requested (1 blocking, marked *)

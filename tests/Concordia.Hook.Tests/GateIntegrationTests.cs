@@ -221,6 +221,21 @@ public class GateIntegrationTests : IDisposable
     }
 
     [Fact]
+    public void ReviewPack_says_reviewer_none_for_a_tiny_change_and_full_for_a_bigger_one()
+    {
+        Write("src/Formatting/Money.cs", "class Money {}");
+        var small = new StringWriter();
+        ReviewPackCommand.Run([], _root, small, new StringWriter());
+        Assert.Contains("\"reviewer\": \"none\"", small.ToString());
+        Assert.Contains("- Reviewer: none", File.ReadAllText(Path.Combine(_root, ".git", "concordia", "review-pack.md")));
+
+        Write("src/Formatting/Big.cs", string.Join("\n", Enumerable.Range(0, 70).Select(i => $"// l{i}")));
+        var risky = new StringWriter();
+        ReviewPackCommand.Run([], _root, risky, new StringWriter());
+        Assert.Contains("\"reviewer\": \"full\"", risky.ToString());
+    }
+
+    [Fact]
     public void ReviewPack_numbers_lines_as_in_the_file_and_carries_context_around_the_change()
     {
         var original = Enumerable.Range(1, 60).Select(i => $"// line {i}").ToArray();

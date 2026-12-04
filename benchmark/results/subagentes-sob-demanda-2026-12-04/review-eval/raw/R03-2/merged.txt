@@ -1,0 +1,17 @@
+Review merge: 1 answer(s), 5 finding(s), 0 invalid
+* [high 0.85] src/VetAgenda.Api/Domain/AppointmentService.cs:75 Clash check is inclusive, so back-to-back appointments count as conflicts (domain)
+    scenario: Appointment A runs 10:00-10:30 and B starts at 10:30. Rescheduling another appointment of the same vet to 10:30 or to end at 10:00 is rejected. `a.Start <= newEnd && newStart <= a.End` is inclusive. `Appointment.Overlaps` uses strict `<`, which is the rule the create flow uses.
+    fix: Use the existing overlap rule: `.Any(a => a.Overlaps(newStart, newEnd))`. This is strict and consistent with create.
+* [high 0.8] src/VetAgenda.Api/Domain/AppointmentService.cs:74 Same-day filter compares local dates, so conflicts are missed (domain)
+    scenario: `a.Start.Date == newStart.Date` compares each value's own local-offset calendar date, not the UTC date. It also misses overlaps that cross midnight. Example: an existing 23:30-00:30 appointment is not compared against a new one at 00:00 the next day. With mixed offsets, the same instant can fall on different dates. The result is a double-booking of the vet.
+    fix: Drop the date filter. Compare instants only, with `Overlaps`.
+* [high 0.75] src/VetAgenda.Api/Domain/AppointmentService.cs:59 Reschedule skips the validations that create applies (domain)
+    scenario: A reschedule to a past time, outside working hours or on a non-working day, or with a non-UTC offset, is accepted. The convention says all times are UTC, and the clock-based checks in create are not repeated here. For example, a POST with `start` set to last year returns 200. I could not see the create validations in the pack, so this assumes they exist.
+    fix: Extract the create validations (past, working hours, UTC offset) into a shared method and call it from Reschedule. Add tests for them.
+* [medium 0.8] src/VetAgenda.Api/Domain/Core.cs:64 NotScheduled reuses the code appointment.conflict (general)
+    scenario: A client rescheduling a cancelled appointment gets the same code, `appointment.conflict`, as a real slot clash. The client cannot tell the two cases apart, so the code does not identify the error.
+    fix: Use a distinct code, e.g. `appointment.not_scheduled`. Check that ErrorResults maps it to 409. Add a test for rescheduling a cancelled appointment.
+  [medium 0.5] src/VetAgenda.Api/Domain/AppointmentService.cs:82 Check-then-set race on shared in-memory state (security)
+    scenario: Two concurrent reschedules for the same vet both pass the clash check and both set Start, which double-books the vet. `Start` is now a mutable property and there is no lock. Any lock in the repository does not cover this read-then-write.
+    fix: Serialize the check and the mutation, for example with a lock per vet or a repository-level atomic operation.
+Verdict: changes_requested (4 blocking, marked *)

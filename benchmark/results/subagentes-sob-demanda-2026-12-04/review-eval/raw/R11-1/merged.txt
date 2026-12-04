@@ -1,0 +1,13 @@
+```json
+{
+  "lens": "general+security+domain",
+  "verdict": "changes_requested",
+  "findings": [
+Review merge: 1 answer(s), 2 finding(s), 0 invalid
+* [high 0.9] src/VetAgenda.Api/Domain/AppointmentService.cs:78 Extend skips the overlap check that Schedule enforces (domain)
+    scenario: Vet 1 has a 10:00 visit of 30 minutes and another visit at 10:30. Calling POST /appointments/{id}/extend with extraMinutes=30 returns 200 and moves the first visit's End to 11:00. That overlaps the 10:30 visit. Schedule rejects exactly this case with appointment.conflict, so the no-double-booking rule can now be broken. No test covers extending into a neighbouring appointment.
+    fix: Before mutating, load appointments.ListByVeterinarian(appointment.VeterinarianId). Look for another Scheduled appointment (Id != appointment.Id) where Overlaps(appointment.Start, newEnd) is true. If one exists, return AppointmentErrors.Conflict. Add a test for it.
+  [low 0.5] src/VetAgenda.Api/Domain/Core.cs:64 NotScheduled reuses the code appointment.conflict (general)
+    scenario: Extending a cancelled appointment returns 409 with code appointment.conflict. This is the same code as the double-booking error, so clients cannot tell the two apart. It also maps to 409 only because ErrorResults matches on the ".conflict" suffix. No test covers extending a cancelled appointment.
+    fix: Use a distinct code such as appointment.not_scheduled. Map it to 409 in ErrorResults, or have it end in .conflict. Add a test for the cancelled case.
+Verdict: changes_requested (1 blocking, marked *)

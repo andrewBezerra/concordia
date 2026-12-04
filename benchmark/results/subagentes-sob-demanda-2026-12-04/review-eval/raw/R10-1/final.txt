@@ -1,0 +1,5 @@
+Review merge: 1 answer(s), 1 finding(s), 0 invalid
+  [low 0.5] tests/VetAgenda.Tests/AdminApiTests.cs:85 No test for cancelling an already cancelled appointment (general)
+    scenario: Cancel has an AlreadyCancelled branch that returns 409 with code appointment.conflict. No test covers it, so a change to the status check or the error code would go unnoticed. No test shows either that cancelling frees the slot for a new booking.
+    fix: Add a test that cancels twice and expects 409. Add one that cancels, then schedules the same slot again, and expects 201.
+Verdict: approve

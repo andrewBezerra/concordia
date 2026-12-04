@@ -1,0 +1,8 @@
+Review merge: 1 answer(s), 2 finding(s), 0 invalid
+* [high 0.9] src/VetAgenda.Api/Domain/AppointmentService.cs:91 Availability counts cancelled appointments as busy (domain)
+    scenario: Schedule uses only appointments with Status == Scheduled when it checks for conflicts (line 38). Availability does not filter by status. An appointment is cancelled through the new cancel endpoint, and the slot becomes bookable again. Availability still hides it, so clients are told the slot is taken while Schedule would accept it. The new tests never cancel an appointment and then query availability.
+    fix: Add `a.Status == AppointmentStatus.Scheduled &&` to the Where clause in Availability. Add a test that cancels an appointment and then checks that the slot is free.
+  [low 0.5] src/VetAgenda.Api/Domain/Core.cs:64 Already-cancelled error reuses the slot-conflict code (general)
+    scenario: AlreadyCancelled uses the code `appointment.conflict`, the same code as the slot overlap error. A client that branches on the code cannot tell a double cancel from a booking collision. The 409 status is fine, but the code is ambiguous. No test covers cancelling twice.
+    fix: Use a distinct code such as `appointment.already_cancelled`. ErrorResults maps only `.conflict` and `.not_found` suffixes, so it would also need a mapping to 409. Add a test for double cancel.
+Verdict: changes_requested (1 blocking, marked *)

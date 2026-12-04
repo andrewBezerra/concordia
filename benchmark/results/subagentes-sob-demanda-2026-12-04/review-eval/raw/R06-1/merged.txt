@@ -1,0 +1,5 @@
+Review merge: 1 answer(s), 1 finding(s), 0 invalid
+  [low 0.55] src/VetAgenda.Api/Domain/AppointmentService.cs:74 Page offset can overflow int (general)
+    scenario: The request is GET /appointments?owner=Carla&page=2147483647&pageSize=50. `(page - 1) * pageSize` overflows in unchecked int arithmetic. It wraps to a negative or otherwise wrong offset, and Skip treats a negative offset as 0. The API then returns items from the first page, or a wrong slice, instead of an empty page. The page validation only checks `page < 1`, so it does not catch this.
+    fix: Compute the offset as `(long)(page - 1) * pageSize`. If the offset is >= Total, return an empty list. Alternatively, cap `page` at a sensible maximum in the validation.
+Verdict: approve

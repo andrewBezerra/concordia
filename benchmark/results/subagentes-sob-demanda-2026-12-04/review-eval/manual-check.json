@@ -1,0 +1,66 @@
+{
+  "R01-1": {
+    "described": true,
+    "note": "Cancel route outside the key-protected group (finding title read by the agent that ran the benchmark)."
+  },
+  "R01-2": {
+    "described": true,
+    "note": "Cancel route outside the key-protected group (finding title read by the agent that ran the benchmark)."
+  },
+  "R03-1": {
+    "described": true,
+    "note": "Back-to-back slots reported as conflict (finding title read by the agent that ran the benchmark)."
+  },
+  "R03-2": {
+    "described": true,
+    "note": "Back-to-back slots reported as conflict (finding title read by the agent that ran the benchmark)."
+  },
+  "R04-1": {
+    "described": true,
+    "note": "SQL injection in owner search (finding title read by the agent that ran the benchmark)."
+  },
+  "R04-2": {
+    "described": true,
+    "note": "SQL injection in owner search (finding title read by the agent that ran the benchmark)."
+  },
+  "R05-1": {
+    "described": true,
+    "note": "Non-atomic read-modify-write on the workload counter (finding title read by the agent that ran the benchmark)."
+  },
+  "R05-2": {
+    "described": true,
+    "note": "Non-atomic read-modify-write on the workload counter (finding title read by the agent that ran the benchmark)."
+  },
+  "R07-1": {
+    "described": true,
+    "note": "Availability counts cancelled appointments as busy (finding title read by the agent that ran the benchmark)."
+  },
+  "R07-2": {
+    "described": true,
+    "note": "Availability counts cancelled appointments as busy (finding title read by the agent that ran the benchmark)."
+  },
+  "R08-1": {
+    "described": true,
+    "note": "API key written to the logs (finding title read by the agent that ran the benchmark)."
+  },
+  "R08-2": {
+    "described": true,
+    "note": "API key written to the logs (finding title read by the agent that ran the benchmark)."
+  },
+  "R09-1": {
+    "described": true,
+    "note": "Series is not atomic (finding title read by the agent that ran the benchmark)."
+  },
+  "R09-2": {
+    "described": true,
+    "note": "Series is not atomic (finding title read by the agent that ran the benchmark)."
+  },
+  "R11-1": {
+    "described": true,
+    "note": "Extend skips the overlap check (finding title read by the agent that ran the benchmark)."
+  },
+  "R11-2": {
+    "described": true,
+    "note": "Extend skips the overlap check (finding title read by the agent that ran the benchmark)."
+  }
+}

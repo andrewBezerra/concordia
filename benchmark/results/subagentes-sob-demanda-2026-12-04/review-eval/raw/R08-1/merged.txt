@@ -1,0 +1,17 @@
+Review merge: 1 answer(s), 5 finding(s), 0 invalid
+* [high 0.9] src/VetAgenda.Api/Infrastructure/SmsReminderSender.cs:26 API key logged in clear text (security)
+    scenario: The URL contains `key={apiKey}` in the query string. When the provider returns a non-2xx status, the warning logs the full `{Url}`, so the SMS API key ends up in the logs. The same happens if the key appears in the HttpClient's own logging, which logs request URIs.
+    fix: Don't log the URL. Send the key in an Authorization or custom header instead of the query string, and log only the status code.
+* [high 0.8] src/VetAgenda.Api/Infrastructure/SmsReminderSender.cs:29 Only HttpRequestException is caught, so a timeout fails the booking request (general)
+    scenario: The provider hangs. HttpClient throws TaskCanceledException on timeout (the default is 100 s). It is not an HttpRequestException, so it propagates out of SendAsync. The endpoint then returns 500 even though the appointment is already saved. A client retry then gets a conflict. The doc comment says it never blocks scheduling.
+    fix: Catch TaskCanceledException when the caller's token was not cancelled, or catch Exception generally. Set a short HttpClient.Timeout. Better, send the reminder in the background.
+* [medium 0.7] src/VetAgenda.Api/Endpoints/AppointmentEndpoints.cs:45 Scheduling response waits on the SMS provider call (performance)
+    scenario: The POST awaits the external SMS call inline. Every booking takes as long as the provider takes, up to the 100 s timeout. A slow provider ties up request threads and makes clients time out.
+    fix: Queue the reminder (a Channel with a background service) and return 201 immediately. At minimum, set a short timeout.
+  [medium 0.6] src/VetAgenda.Api/Infrastructure/SmsReminderSender.cs:19 The `to` field is the owner's name, not a phone number (general)
+    scenario: The appointment only has OwnerName, and it is sent as the SMS recipient (`to=Carla`). No real phone number is ever used, so the provider rejects every message or sends it to the wrong place. The test only checks that `to=Carla` is in the query.
+    fix: Add an owner phone number to the appointment model and request, validate it, and send it as `to`.
+  [low 0.5] src/VetAgenda.Api/Infrastructure/SmsReminderSender.cs:18 Reminder sent immediately at booking, not before the appointment (domain)
+    scenario: The text says "Reminder" and is sent at scheduling time, not shortly before the appointment. The owner just gets a confirmation, not a reminder.
+    fix: Schedule the send for a time before Start, or reword the text as a confirmation.
+Verdict: changes_requested (3 blocking, marked *)

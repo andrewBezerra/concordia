@@ -1,0 +1,5 @@
+Review merge: 1 answer(s), 1 finding(s), 0 invalid
+* [high 0.9] src/VetAgenda.Api/Domain/AppointmentService.cs:93 Series is not atomic: earlier occurrences stay booked when a later one fails (domain)
+    scenario: The doc comment says the series is booked "as a whole or not at all". The loop calls Schedule, which does appointments.Add on each success, and nothing undoes those adds. If occurrence 3 conflicts (as in the Series_with_a_conflicting_occurrence_returns_409 test), occurrences 1 and 2 are already stored. The client gets a 409 and retries, or tries another time slot. The vet's agenda then holds orphan bookings, and the retry conflicts with them. The test only checks the 409 status, so it does not catch this.
+    fix: Validate every occurrence first, without persisting, then add them all. Alternatively, on failure remove the items in `created` through a repository Remove or Cancel. Add a test that the first two slots are still free after the 409.
+Verdict: changes_requested (1 blocking, marked *)

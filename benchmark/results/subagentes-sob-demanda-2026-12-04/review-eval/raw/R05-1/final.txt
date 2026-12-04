@@ -1,0 +1,5 @@
+Review merge: 1 answer(s), 1 finding(s), 0 invalid
+* [medium 0.8] src/VetAgenda.Api/Infrastructure/InMemoryRepositories.cs:40 Workload Add is a non-atomic read-modify-write, so concurrent bookings lose minutes (general)
+    scenario: The tracker is a singleton and endpoints run concurrently. Two requests book the same veterinarian on the same day at the same time. Both read current=0, then one writes 30 and the other writes 45. The stored total is 45 or 30 instead of 75, and /workload under-reports. ConcurrentDictionary does not make this get-then-set sequence atomic.
+    fix: Use `_minutes.AddOrUpdate((veterinarianId, day), minutes, (_, current) => current + minutes);`.
+Verdict: changes_requested (1 blocking, marked *)

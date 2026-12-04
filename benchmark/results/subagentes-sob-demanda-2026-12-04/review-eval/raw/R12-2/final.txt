@@ -1,0 +1,5 @@
+Review merge: 1 answer(s), 1 finding(s), 0 invalid
+  [medium 0.6] src/VetAgenda.Api/Domain/AppointmentService.cs:42 Same-day prefilter misses overlaps that cross midnight or involve different UTC offsets (domain)
+    scenario: The overlap check keeps only appointments where a.Start.Date == start.Date. DateTimeOffset.Date is the date in each value's own offset, and it ignores the end time. Vet 1 has a 23:30 to 00:30 appointment. A new request for 00:00 the next day is not compared with it, so both get booked. Requests whose offsets differ (for example 2026-12-05T23:30-03:00 and 2026-12-06T02:00Z) can also land on different dates even though they overlap. This was already in the code. The new lock makes this check the only guard against double booking, so it is worth fixing together with the change.
+    fix: Drop the Date filter, or compare in UTC with a window that covers the previous day. Overlaps already does the exact check (Start < end && start < End), so filtering on Status alone is enough.
+Verdict: approve
