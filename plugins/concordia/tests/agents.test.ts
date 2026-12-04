@@ -224,7 +224,7 @@ test('on the terminal an agent is a Raster sprite of its role, with its state in
   const pane = await reviewerAtWork($, on, 100)
   const ui = await $.ui.mount({ plugin: 'concordia', surface: 'terminal', ...pane })
   const raster = await ui.find({ type: 'Raster', key: 'sprite:a1' })
-  expect(raster?.props).toMatchObject({ columns: 16, rows: 8 })
+  expect(raster?.props).toMatchObject({ columns: 12, rows: 6 })
   expect(await ui.find({ type: 'Text', text: /^working/ })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: 'Review the diff' })).toBeDefined()
   expect(await ui.find({ key: 'view:a1' })).toBeDefined()

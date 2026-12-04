@@ -199,7 +199,7 @@ async function startAgents($: EngineInterface, isInteractive: boolean): Promise<
 const NARROW_COLUMNS = 60
 /** The columns a card's border and padding take from the pane's body. */
 const CARD_FRAME = 4
-const SPRITE_PX = 48
+const SPRITE_PX = 36
 
 // The `animate_sprites` setting (on by default), as the module was loaded with it.
 let animationEnabled = true
@@ -248,7 +248,8 @@ async function paintFrame($: EngineInterface): Promise<void> {
   const frame = currentFrame()
   let taken = 0
   for (const { requestId, agent } of sites) {
-    const result = await $.ui.blit({ requestId, key: spriteKey(agent.id), cells: rasterCells(sprite(roleOf(agent.type), 'working', frame)) }).catch(() => undefined)
+    // A blit that throws took nothing either: counted as taken, it would keep the clock running on a sprite it never paints.
+    const result = await $.ui.blit({ requestId, key: spriteKey(agent.id), cells: rasterCells(sprite(roleOf(agent.type), 'working', frame)) }).catch(() => ({ deny: true }))
     if (result?.deny) unmounted.add(site(requestId, agent.id))
     else taken++
   }
