@@ -88,7 +88,8 @@ jobs:
         if: matrix.smoke
         shell: bash
         run: |
-          launcher=plugins/concordia/bin/concordia-hook
+          # The binary itself: on windows-11-arm, Git Bash runs emulated and the launcher picks win-x64.
+          hook=$(ls staged/concordia-hook*)
           sid="smoke-$RANDOM$RANDOM"
           # A native program, orphaned: its shell exits at once. MSYS tools hide their environment from Windows,
           # so Windows uses ping. Claude Code's pid anchors the hook; on Linux and macOS this shell stands in for it.
@@ -105,7 +106,7 @@ jobs:
           fi
           sleep 2
           alive || { echo "the orphan did not start"; exit 1; }
-          out=$(printf '{"session_id":"%s","cwd":"%s","background_tasks":[]}' "$sid" "$cwd" | CLAUDE_PID=$anchor "$launcher" cleanup stop)
+          out=$(printf '{"session_id":"%s","cwd":"%s","background_tasks":[]}' "$sid" "$cwd" | CLAUDE_PID=$anchor "$hook" cleanup stop)
           echo "$out"
           sleep 1
           if alive; then echo "the orphan is still running"; exit 1; fi
