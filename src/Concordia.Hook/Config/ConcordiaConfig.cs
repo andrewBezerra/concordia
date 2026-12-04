@@ -15,6 +15,7 @@ internal sealed class ConcordiaConfig
     public EscalationRules? Escalation { get; set; }
     public GateOptions? Gate { get; set; }
     public TestGuardOptions? TestGuard { get; set; }
+    public CleanupOptions? Cleanup { get; set; }
 }
 
 internal sealed class CommandSet
@@ -58,4 +59,13 @@ internal sealed class GateOptions
     public int? MaxAttempts { get; set; }
     public int? MaxOutputLines { get; set; }
     public int? TimeoutSeconds { get; set; }
+}
+
+internal sealed class CleanupOptions
+{
+    /// <summary>Stop the processes the session left running, at each stop and at the session's end. On by default.</summary>
+    public bool? Enabled { get; set; }
+
+    /// <summary>Patterns (<c>*</c>, <c>?</c>) of processes never stopped. Replaces the default list; [] keeps nothing.</summary>
+    public List<string>? Keep { get; set; }
 }

@@ -26,7 +26,13 @@ unavoidable, keeps the process proportional to the task, and measures the result
 The hooks are a single native binary (C#, Native AOT): a few milliseconds per call and nothing to
 install besides Claude Code (2.1.287 or later for the panel; `gh` is optional, for its CI card). A .NET preset ships built in; other stacks work through `concordia.json`.
 
-> Status: early (0.3). The benchmark numbers will be published in this README once collected.
+> Status: early (0.5). The benchmark numbers will be published in this README once collected.
+
+## What's new in 0.5
+
+- **[Leftover processes](#leftover-processes) are stopped.** What the session's commands leave running after they end
+  (MSBuild nodes, test hosts, a stuck `podman`, the fsmonitor daemon of a worktree) is stopped when the agent stops and
+  when the session ends. Dev servers are kept by default, and `cleanup.keep` says which others to keep.
 
 ## What's new in 0.3
 
@@ -159,6 +165,9 @@ Agent stops  ─▶ stop gate: format edited files → build → test
                   timed out → blocked once, saying nothing was verified; then warns, without re-running
                   build outputs locked by a process → blocked once, not counted as a failure; then warns,
                           and the next stop verifies again
+             └▶ cleanup: stop the processes the session's commands left running (none while a background
+                          task runs; dev servers and cleanup.keep are kept)
+Session ends ─▶ cleanup: the same, plus the fsmonitor daemons the session started in this repository's worktrees
 Review       ─▶ review-pack: diff + stats into one file, lenses chosen by rules
                   reviewer subagents read the pack and answer in JSON with confidence scores
                   `reviewer: none` (no risk lens, at most 60 changed lines, one project) skips the subagent
@@ -198,6 +207,10 @@ Every field is optional.
     "paths": ["**/tests/**/*.cs"],          // the files that are scanned
     "markers": ["[Fact]", "[Theory]"],      // each occurrence counts as one test
     "skips": ["Skip ="]                     // each occurrence counts as one skip
+  },
+  "cleanup": {                              // leftover processes; see below
+    "enabled": true,
+    "keep": ["*dotnet* watch*", "*npm* run dev*"] // replaces the default list; [] keeps nothing
   }
 }
 ```
@@ -288,6 +301,33 @@ It also blocks when nothing is wrong, and you accept those cases the same way: `
 ordinary code such as a paging object under `tests/`, a test file with markers moved outside `paths`, and tests that
 disappear because the session merged or pulled a change that removed them. A deleted file under `paths`
 with no markers, such as a test helper, does not block.
+
+### Leftover processes
+
+Claude Code does not make sure that what a command starts ends with it. A build leaves MSBuild nodes, a killed test run
+leaves its test host, `git` leaves an fsmonitor daemon per worktree (it survives `git worktree remove`), and a hung
+command can run for hours. Concordia stops what the session left behind, and nothing else:
+
+- **What counts as the session's.** At session start Concordia writes `CONCORDIA_SESSION=<session id>` to the file
+  Claude Code sources before every Bash command, so each command and everything it starts carries it. Claude Code's
+  PowerShell tool does not source that file, so on Windows the session is told to begin PowerShell commands that may
+  leave processes running with `$env:CONCORDIA_SESSION='<id>';`. A process without the variable is never stopped.
+- **How it is read.** Linux reads `/proc/<pid>/environ`, macOS `KERN_PROCARGS2`, Windows the process environment
+  block. Only your own processes can be read. On Windows, Git Bash's own tools (`sleep`, `tail`, `timeout`) keep their
+  environment where Windows does not show it, so they are not seen; the Windows programs they start (`dotnet`, `git`,
+  `node`, `podman`) are.
+- **When.** When the agent stops, if no background task is running; if one is, Concordia says so once for that set of
+  tasks and stops nothing. When the session ends, whatever is left. A process that still descends from Claude Code (a
+  running task, another hook) is Claude Code's, and is left alone.
+- **fsmonitor daemons** are stopped through git (`git -C <worktree> fsmonitor--daemon stop`), at the session's end, only
+  for this repository's worktrees and only when the daemon is one the session started. Git tells which process serves a
+  worktree on Windows only, so on macOS they are left running.
+- **Kept.** `cleanup.keep` lists patterns (`*` and `?`, any case) matched against the process name and its whole command
+  line; a kept process keeps what it started. The default keeps dev servers and watchers a session starts on purpose:
+  `*dotnet* watch*`, `*dotnet* run*`, `*npm* run dev*`, `*npm* start*`, `*pnpm* dev*`, `*yarn* dev*` and `*compose* up*`.
+  Your list replaces it, so copy the entries you still want. `"enabled": false` turns the cleanup off.
+- **Reported.** A stop that stopped something says what, by name and id. Every cleanup, the session end's included, is
+  also written to `cleanup.log` in the state directory (`concordia` in the git directory).
 
 ## Build from source
 

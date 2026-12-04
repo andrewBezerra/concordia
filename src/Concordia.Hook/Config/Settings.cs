@@ -9,6 +9,29 @@ internal sealed record TestGuardSettings(GlobSet Paths, IReadOnlyList<string> Ma
     public bool Enabled => !Paths.IsEmpty && (Markers.Count > 0 || Skips.Count > 0);
 }
 
+internal sealed record CleanupSettings(bool Enabled, IReadOnlyList<string> Keep)
+{
+    /// <summary>
+    /// Dev servers and watchers a session starts on purpose and the user expects to find running. Matched against
+    /// the process name and its whole command line; what such a process starts is kept with it.
+    /// </summary>
+    public static readonly IReadOnlyList<string> DefaultKeep =
+    [
+        "*dotnet* watch*",
+        "*dotnet* run*",
+        "*npm* run dev*",
+        "*npm* start*",
+        "*pnpm* dev*",
+        "*yarn* dev*",
+        "*compose* up*",
+    ];
+
+    public static CleanupSettings Default { get; } = new(true, DefaultKeep);
+
+    public static CleanupSettings From(CleanupOptions? options) =>
+        new(options?.Enabled ?? true, options?.Keep is { } keep ? keep.Where(k => !string.IsNullOrWhiteSpace(k)).ToList() : DefaultKeep);
+}
+
 /// <summary>Effective configuration after merging the preset with the repository file.</summary>
 internal sealed record Settings(
     string Stack,
@@ -24,7 +47,8 @@ internal sealed record Settings(
     int MaxAttempts,
     int MaxOutputLines,
     TimeSpan CommandTimeout,
-    TestGuardSettings TestGuard)
+    TestGuardSettings TestGuard,
+    CleanupSettings Cleanup)
 {
     public static Settings From(string stack, ConcordiaConfig config)
     {
@@ -51,7 +75,8 @@ internal sealed record Settings(
             new TestGuardSettings(
                 new GlobSet(config.TestGuard?.Paths ?? []),
                 NonEmpty(config.TestGuard?.Markers),
-                NonEmpty(config.TestGuard?.Skips)));
+                NonEmpty(config.TestGuard?.Skips)),
+            CleanupSettings.From(config.Cleanup));
     }
 
     private static List<string> NonEmpty(List<string>? values) => (values ?? []).Where(v => !string.IsNullOrEmpty(v)).ToList();

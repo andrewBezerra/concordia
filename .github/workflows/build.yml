@@ -84,6 +84,34 @@ jobs:
           echo "pre-tool round trip: $(( (end - start) / 1000000 )) ms"
           "$launcher" gate status
 
+      - name: Cleanup smoke test (the AOT process reader on this OS)
+        if: matrix.smoke
+        shell: bash
+        run: |
+          # The binary itself: on windows-11-arm, Git Bash runs emulated and the launcher picks win-x64.
+          hook=$(ls staged/concordia-hook*)
+          sid="smoke-$RANDOM$RANDOM"
+          # A native program, orphaned: its shell exits at once. MSYS tools hide their environment from Windows,
+          # so Windows uses ping. Claude Code's pid anchors the hook; on Linux and macOS this shell stands in for it.
+          if [ "$RUNNER_OS" = Windows ]; then
+            ( CONCORDIA_SESSION=$sid ping -n 120 127.0.0.1 >/dev/null 2>&1 & )
+            alive() { tasklist //FI "IMAGENAME eq PING.EXE" | grep -qi ping; }
+            anchor=""
+            cwd=$(pwd -W)
+          else
+            ( CONCORDIA_SESSION=$sid sleep 120 >/dev/null 2>&1 & )
+            alive() { pgrep -f "^sleep 120$" >/dev/null; }
+            anchor=$$
+            cwd=$PWD
+          fi
+          sleep 2
+          alive || { echo "the orphan did not start"; exit 1; }
+          out=$(printf '{"session_id":"%s","cwd":"%s","background_tasks":[]}' "$sid" "$cwd" | CLAUDE_PID=$anchor "$hook" cleanup stop)
+          echo "$out"
+          sleep 1
+          if alive; then echo "the orphan is still running"; exit 1; fi
+          echo "$out" | grep -q "stopped 1 process"
+
       - uses: actions/upload-artifact@v4
         with:
           name: concordia-hook-${{ matrix.rid }}
