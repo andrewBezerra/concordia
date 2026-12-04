@@ -145,6 +145,8 @@ as `done` and `step`. Without a known total, write no file: the agent then shows
 
 ```text
 SessionStart ─▶ one line of context (no skills preloaded)
+Prompt       ─▶ a /concordia: command saves the user's request to a file, so briefs point to it
+Subagent ends─▶ a reviewer's final answer is saved, so the session never retypes it
 Edit / Write ─▶ pre-tool: block edits to committed protected files (e.g. applied migrations),
              │            to a committed concordia.json and to the gate's state
 Shell        ─▶ pre-tool: block commands that visibly cite a committed concordia.json or the gate's state
@@ -159,7 +161,8 @@ Agent stops  ─▶ stop gate: format edited files → build → test
                           and the next stop verifies again
 Review       ─▶ review-pack: diff + stats into one file, lenses chosen by rules
                   reviewer subagents read the pack and answer in JSON with confidence scores
-                  review-merge: dedupe, sort by severity, verdict (invalid answers never approve)
+                  review-merge --last: merge the saved answers; dedupe, sort by severity, verdict
+                  (invalid answers never approve; a bare {"findings": [...]} is valid)
 ```
 
 Components:

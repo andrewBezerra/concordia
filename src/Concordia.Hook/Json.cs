@@ -15,6 +15,9 @@ internal sealed class HookInput
     [JsonPropertyName("tool_name")] public string? ToolName { get; set; }
     [JsonPropertyName("tool_input")] public ToolInput? ToolInput { get; set; }
     [JsonPropertyName("stop_hook_active")] public bool StopHookActive { get; set; }
+    [JsonPropertyName("prompt")] public string? Prompt { get; set; }
+    [JsonPropertyName("agent_type")] public string? AgentType { get; set; }
+    [JsonPropertyName("last_assistant_message")] public string? LastAssistantMessage { get; set; }
 
     public string WorkingDirectory => string.IsNullOrEmpty(Cwd) ? Directory.GetCurrentDirectory() : Cwd;
 

@@ -35,8 +35,8 @@ otherwise pick the smaller one. Process that is heavier than the task wastes the
 4. Finish. The gate formats, builds and runs the tests.
 
 ### Medium
-1. Write down the acceptance criteria as a short list (from the request; ask only if one is genuinely missing).
-2. Delegate to the **test-author** subagent: give it the criteria and the relevant paths. It writes failing tests.
+1. The acceptance criteria are in the request. Do not write them out again; ask only if one is genuinely missing.
+2. Delegate to the **test-author** subagent: the brief points at the request file (see "Briefing") and the relevant paths. It writes failing tests.
 3. Run those tests yourself and confirm they fail for the expected reason.
 4. Implement until they pass. Never edit the new tests to make them pass; if a test is wrong, say so and why, then fix it.
 5. Review — see section 3.
@@ -59,13 +59,14 @@ otherwise pick the smaller one. Process that is heavier than the task wastes the
 2. Medium and large: start **one** reviewer subagent that covers every lens: the general lens plus all the
    lenses listed in the JSON (all four when `escalateAll` is true). One reviewer reads the pack once, where
    one reviewer per lens would read it again each time.
-3. Pass the reviewer the pack path and the list of lenses. It does not edit code. The pack already holds
-   numbered diff lines with surrounding code, so the reviewer opens other files only when it needs to.
-4. Save the reviewer's answer **verbatim** (do not edit, summarize or fix its JSON) to a file in a scratch folder
-   **outside** the repository's git directory (the system temp directory, such as `<scratch>/review.json`;
-   not next to the pack, because the pre-tool hook keeps the gate's state directory off limits to writes), then run `"<Concordia helper>" review-merge <file>`.
-   It removes duplicates, keeps the highest severity and confidence, sorts by
-   severity and prints one compact list and a verdict. Do not merge the findings yourself.
+3. The reviewer's brief is **only** the pack path and the lenses, for example
+   `Pack: <path>. Lenses: general, security.` Nothing about the answer format: the reviewer's own definition owns it.
+   It does not edit code.
+4. A hook saves the reviewer's final answer when it ends. Do not retype, copy or reshape it. Run
+   `"<Concordia helper>" review-merge --last`: it merges every answer saved since the last `review-pack`,
+   removes duplicates, keeps the highest severity and confidence, sorts by severity and prints one compact
+   list and a verdict. Do not merge the findings yourself. If it says nothing was saved, ask the reviewer to
+   answer again; do not retype an answer.
 5. Read the verdict:
    - `approve`: nothing blocking is left; mention the low findings you ignore.
    - `changes_requested`: fix the findings marked `*` (confidence ≥ 0.7, severity medium or high).
@@ -76,14 +77,24 @@ otherwise pick the smaller one. Process that is heavier than the task wastes the
 
 ## Briefing a subagent
 
-Every brief to a Concordia subagent (test-author, planner, reviewer) has: the goal, the acceptance
-criteria, the file paths to read, the constraints, and the answer format you expect. Never paste the
-session history, file contents or diffs: give paths and let the agent read them. At most 400 words
-(the pre-tool hook blocks longer ones), shorter when that suffices. If the task does not fit, split it
-into smaller subagent tasks.
+A hook saves the user's request, verbatim, to a file, and the session context gives its path
+("Concordia saved the user's request ... to <path>"). Do not copy the request into another file or
+paraphrase it: a brief is the goal in one sentence, `Request: <that path>`, the paths to read and any
+constraint the request does not state, in under 80 words. Never paste the session history, file contents
+or diffs. The agent's definition owns its answer format. (The pre-tool hook blocks briefs over 400 words.)
+If the context has no such path, write the request to a file once and point at it.
 
 ## 4. Rules
 
+- Few turns, because every turn re-reads the whole session. Put independent tool calls in **one** message:
+  - Build, test and output filter in one command, for example `dotnet test --nologo 2>&1 | tail -30`; run
+    the tests once per change.
+  - Read all the files you will edit in one message (several `Read` calls; the `Edit` tool needs a prior
+    `Read`, and `cat` does not count), and do not print a file with `cat` first.
+  - Write all the new files of a step in one message (several `Write` calls, no heredocs).
+- While subagents run, do independent work (read the files you will change) or, if there is none, end
+  your turn with one short line: their completion wakes you. Never poll, `sleep`, `echo`, load `Monitor`,
+  read their progress files, or start an agent only to wait.
 - Respect protected paths. If the pre-tool hook blocks an edit, create a new file (for example a new migration) or ask the user.
 - Do not disable the gate yourself. If it keeps failing for reasons outside the task (pre-existing failures), tell the user.
 - Ask before you make tests red, or finish the step first. The gate runs whenever you stop and cannot tell a question from a finished report, so a question asked while the session's own tests are red gets blocked like any other stop, on purpose, until the gate's attempts run out (section 5).
