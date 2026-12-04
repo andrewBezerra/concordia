@@ -106,7 +106,7 @@ internal static class ReviewMerger
                 continue;
             }
 
-            var lens = string.IsNullOrWhiteSpace(answer.Lens) ? "unknown" : answer.Lens.Trim();
+            var lens = string.IsNullOrWhiteSpace(answer.Lens) ? "review" : answer.Lens.Trim();
             foreach (var f in answer.Findings ?? [])
             {
                 var file = GlobSet.Normalize(f.File!.Trim());
@@ -177,7 +177,7 @@ internal static class ReviewMerger
     private static (ReviewerAnswer? Answer, string? Error) Parse(string? text)
     {
         if (text is null) return (null, "could not be read");
-        text = StripFence(text.Trim());
+        text = ExtractObject(StripFence(text.Trim()));
         if (text.Length == 0) return (null, "empty answer");
 
         ReviewerAnswer? answer;
@@ -192,9 +192,9 @@ internal static class ReviewMerger
 
         if (answer is null) return (null, "answer is null");
 
-        // A reviewer that did not state its result did not review: {} must not count as a yes.
-        if (string.IsNullOrWhiteSpace(answer.Lens)) return (null, "lens is missing");
-        if (answer.Verdict is not ("approve" or "changes_requested")) return (null, "verdict must be approve or changes_requested");
+        // Be liberal in what is accepted: one reviewer covers every lens, so a top-level lens adds nothing, and the
+        // verdict is computed from the findings. What must be there is the findings list: {} must not count as a yes.
+        if (answer.Verdict is not null and not ("approve" or "changes_requested")) return (null, "verdict must be approve or changes_requested");
         if (answer.Findings is null) return (null, "findings is missing");
         if (answer.Verdict == "changes_requested" && answer.Findings.Count == 0) return (null, "changes_requested with no findings");
 
@@ -217,6 +217,15 @@ internal static class ReviewMerger
         }
 
         return (answer, null);
+    }
+
+    /// <summary>A reviewer may add a sentence before or after the JSON object: read from the first brace to the last.</summary>
+    private static string ExtractObject(string text)
+    {
+        if (text.StartsWith('{')) return text;
+        var first = text.IndexOf('{');
+        var last = text.LastIndexOf('}');
+        return first >= 0 && last > first ? text[first..(last + 1)] : text;
     }
 
     /// <summary>Reviewers are told to answer with JSON only, but a model often wraps it in a markdown fence.</summary>

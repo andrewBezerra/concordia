@@ -1,3 +1,4 @@
+using Concordia.Hook.Infra;
 using Concordia.Hook.Review;
 
 namespace Concordia.Hook.Commands;
@@ -8,11 +9,24 @@ namespace Concordia.Hook.Commands;
 /// </summary>
 internal static class ReviewMergeCommand
 {
-    public static int Run(string[] files, TextWriter stdout, TextWriter stderr)
+    public static int Run(string[] files, string cwd, TextWriter stdout, TextWriter stderr)
     {
+        if (files.Contains("--last"))
+        {
+            // The SubagentStop hook saved each reviewer's final answer; the session never retypes it.
+            var saved = Repo.Find(cwd) is { } repo ? SessionFilesCommand.SavedReviews(repo) : [];
+            if (saved.Count == 0)
+            {
+                stderr.WriteLine("concordia-hook review-merge: no reviewer answer was saved since the last review-pack; save the answer to a file and pass it.");
+                return 1;
+            }
+
+            files = [.. files.Where(f => f != "--last"), .. saved];
+        }
+
         if (files.Length == 0)
         {
-            stderr.WriteLine("concordia-hook review-merge: usage: review-merge <file>...");
+            stderr.WriteLine("concordia-hook review-merge: usage: review-merge <file>... | --last");
             return 1;
         }
 

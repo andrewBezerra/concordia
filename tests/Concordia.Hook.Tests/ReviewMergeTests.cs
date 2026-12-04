@@ -99,8 +99,7 @@ public class ReviewMergeTests
     }
 
     [Theory]
-    [InlineData("{}", "lens is missing")]
-    [InlineData("""{"lens":"general","findings":[]}""", "verdict must be")]
+    [InlineData("{}", "findings is missing")]
     [InlineData("""{"lens":"general","verdict":"maybe","findings":[]}""", "verdict must be")]
     [InlineData("""{"lens":"general","verdict":"approve"}""", "findings is missing")]
     [InlineData("""{"lens":"general","verdict":"approve","findings":null}""", "findings is missing")]
@@ -192,7 +191,7 @@ public class ReviewMergeTests
             File.WriteAllText(good, Answer("general", Finding("src/A.cs", 3, "high", 0.9, "Boom")));
             var stdout = new StringWriter();
 
-            var code = ReviewMergeCommand.Run([good, Path.Combine(dir, "missing.json")], stdout, new StringWriter());
+            var code = ReviewMergeCommand.Run([good, Path.Combine(dir, "missing.json")], dir, stdout, new StringWriter());
 
             var text = stdout.ToString();
             Assert.Equal(0, code);
@@ -212,7 +211,31 @@ public class ReviewMergeTests
     {
         var stderr = new StringWriter();
 
-        Assert.Equal(1, ReviewMergeCommand.Run([], new StringWriter(), stderr));
+        Assert.Equal(1, ReviewMergeCommand.Run([], Path.GetTempPath(), new StringWriter(), stderr));
         Assert.Contains("review-merge", stderr.ToString());
+    }
+
+    [Fact]
+    public void An_answer_with_only_findings_is_accepted_and_its_verdict_comes_from_the_findings()
+    {
+        var bare = $$"""{"findings":[{{Finding("src/A.cs", 3, "high", 0.9, "Boom")}}]}""";
+
+        var result = Merge(bare);
+
+        Assert.Empty(result.Invalid);
+        Assert.Equal("changes_requested", result.Verdict);
+        Assert.Equal(["review"], Assert.Single(result.Findings).Lenses);
+        Assert.Equal("approve", Merge("""{"findings":[]}""").Verdict);
+    }
+
+    [Fact]
+    public void A_sentence_around_the_json_object_does_not_make_the_answer_invalid()
+    {
+        var wrapped = "Here is my review:\n" + Answer("general", Finding("src/A.cs", 3, "high", 0.9, "Boom")) + "\nHope it helps.";
+
+        var result = Merge(wrapped);
+
+        Assert.Empty(result.Invalid);
+        Assert.Single(result.Findings);
     }
 }

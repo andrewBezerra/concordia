@@ -70,6 +70,7 @@ internal static class ReviewPackCommand
         var triage = LensTriage.Evaluate(files, added, changedLines, projects, settings);
 
         Directory.CreateDirectory(repo.StateDir);
+        SessionFilesCommand.ClearReviews(repo);
         var packPath = Path.Combine(repo.StateDir, "review-pack.md");
         var fit = FitDiff(DiffParser.NumberLines(Lines(diff.StdOut + untrackedDiff)), maxLines);
         if (fit.Truncated && context > MinContext)
