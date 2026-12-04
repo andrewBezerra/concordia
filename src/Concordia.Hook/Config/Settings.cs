@@ -9,7 +9,7 @@ internal sealed record TestGuardSettings(GlobSet Paths, IReadOnlyList<string> Ma
     public bool Enabled => !Paths.IsEmpty && (Markers.Count > 0 || Skips.Count > 0);
 }
 
-internal sealed record CleanupSettings(bool Enabled, IReadOnlyList<string> Keep)
+internal sealed record CleanupSettings(bool Enabled, IReadOnlyList<string> Keep, bool Worktrees = true)
 {
     /// <summary>
     /// Dev servers and watchers a session starts on purpose and the user expects to find running. Matched against
@@ -29,7 +29,8 @@ internal sealed record CleanupSettings(bool Enabled, IReadOnlyList<string> Keep)
     public static CleanupSettings Default { get; } = new(true, DefaultKeep);
 
     public static CleanupSettings From(CleanupOptions? options) =>
-        new(options?.Enabled ?? true, options?.Keep is { } keep ? keep.Where(k => !string.IsNullOrWhiteSpace(k)).ToList() : DefaultKeep);
+        new(options?.Enabled ?? true, options?.Keep is { } keep ? keep.Where(k => !string.IsNullOrWhiteSpace(k)).ToList() : DefaultKeep,
+            options?.Worktrees ?? true);
 }
 
 /// <summary>Effective configuration after merging the preset with the repository file.</summary>

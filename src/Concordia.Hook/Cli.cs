@@ -20,6 +20,7 @@ internal static class Cli
                 "prompt-submit" => SessionFilesCommand.PromptSubmit(HookInput.Read(stdin), stdout),
                 "subagent-stop" => SessionFilesCommand.SubagentStop(HookInput.Read(stdin)),
                 "session-start" => SessionStartCommand.Run(HookInput.Read(stdin), stdout),
+                "cleanup" when rest.Length > 0 && rest[0] == "worktrees" => Cleanup.WorktreeCleanup.RunCli(rest[1..], Directory.GetCurrentDirectory(), stdout),
                 "cleanup" => Cleanup.CleanupCommand.Run(rest, HookInput.Read(stdin), stdout),
                 "review-pack" => ReviewPackCommand.Run(rest, Directory.GetCurrentDirectory(), stdout, stderr),
                 "review-merge" => ReviewMergeCommand.Run(rest, Directory.GetCurrentDirectory(), stdout, stderr),

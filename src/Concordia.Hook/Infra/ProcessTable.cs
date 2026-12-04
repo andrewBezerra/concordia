@@ -14,7 +14,8 @@ internal sealed record ProcessSnapshot(
     long StartToken,
     string Name,
     string CommandLine,
-    IReadOnlyList<string> Environment);
+    IReadOnlyList<string> Environment,
+    string? Cwd = null);
 
 /// <summary>
 /// Reads every process of the current user that the OS lets it read: parent, start time, command line and
@@ -92,6 +93,7 @@ internal static partial class ProcessTable
 
         // x64 and arm64 layouts (the hook only ships 64-bit binaries).
         private const int PebProcessParameters = 0x20;
+        private const int ParamsCurrentDirectory = 0x38;
         private const int ParamsCommandLine = 0x70;
         private const int ParamsEnvironment = 0x80;
         private const int ParamsEnvironmentSize = 0x3F0;
@@ -123,6 +125,12 @@ internal static partial class ProcessTable
                     ? Encoding.Unicode.GetString(command)
                     : string.Empty;
 
+                var cwdLength = BitConverter.ToUInt16(block, ParamsCurrentDirectory);
+                var cwdBuffer = (nint)BitConverter.ToInt64(block, ParamsCurrentDirectory + 8);
+                var cwd = cwdLength > 0 && ReadBytes(handle, cwdBuffer, cwdLength) is { } cwdBytes
+                    ? Encoding.Unicode.GetString(cwdBytes)
+                    : null;
+
                 List<string> variables = [];
                 if (environment != 0 && environmentSize is > 0 and <= MaxEnvironmentBytes &&
                     ReadBytes(handle, environment, (int)environmentSize) is { } env)
@@ -130,7 +138,7 @@ internal static partial class ProcessTable
                     variables = SplitNul(Encoding.Unicode.GetString(env));
                 }
 
-                return new ProcessSnapshot(pid, (int)basic.InheritedFromUniqueProcessId, created, name, commandLine, variables);
+                return new ProcessSnapshot(pid, (int)basic.InheritedFromUniqueProcessId, created, name, commandLine, variables, cwd);
             }
             finally
             {
@@ -195,7 +203,17 @@ internal static partial class ProcessTable
 
             var commandLine = string.Join(' ', SplitNul(Encoding.UTF8.GetString(File.ReadAllBytes($"{dir}/cmdline"))));
             var environment = SplitNul(Encoding.UTF8.GetString(File.ReadAllBytes($"{dir}/environ")));
-            return new ProcessSnapshot(pid, parent, start, name, commandLine, environment);
+            string? cwd = null;
+            try
+            {
+                cwd = File.ResolveLinkTarget($"{dir}/cwd", returnFinalTarget: false)?.FullName;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // Not readable: the worktree rules then fall back to the command line.
+            }
+
+            return new ProcessSnapshot(pid, parent, start, name, commandLine, environment, cwd);
         }
     }
 

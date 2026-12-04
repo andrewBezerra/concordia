@@ -28,6 +28,12 @@ install besides Claude Code (2.1.287 or later for the panel; `gh` is optional, f
 
 > Status: early (0.5). The benchmark numbers will be published in this README once collected.
 
+## What's new in 0.5.1
+
+- **[Finished worktrees are removed.](#finished-worktrees)** At the session's end, and with
+  `concordia-hook cleanup worktrees [--dry-run]`, a worktree whose pull request is merged and that holds nothing new
+  is removed. The branch stays. `cleanup.worktrees: false` turns it off.
+
 ## What's new in 0.5
 
 - **[Leftover processes](#leftover-processes) are stopped.** What the session's commands leave running after they end
@@ -210,7 +216,8 @@ Every field is optional.
   },
   "cleanup": {                              // leftover processes; see below
     "enabled": true,
-    "keep": ["*dotnet* watch*", "*npm* run dev*"] // replaces the default list; [] keeps nothing
+    "keep": ["*dotnet* watch*", "*npm* run dev*"], // replaces the default list; [] keeps nothing
+    "worktrees": true                       // remove worktrees whose pull request is merged; see below
   }
 }
 ```
@@ -328,6 +335,26 @@ command can run for hours. Concordia stops what the session left behind, and not
   Your list replaces it, so copy the entries you still want. `"enabled": false` turns the cleanup off.
 - **Reported.** A stop that stopped something says what, by name and id. Every cleanup, the session end's included, is
   also written to `cleanup.log` in the state directory (`concordia` in the git directory).
+
+### Finished worktrees
+
+A worktree of the repository is removed only when all of this holds, and the reason for every one kept goes to
+`cleanup.log`:
+
+- **Merged.** `gh pr view <branch> --json state,headRefOid` says `MERGED`. Without `gh`, or when it fails or finds
+  no pull request, nothing is removed.
+- **Nothing new.** The pull request's `headRefOid` is the worktree's HEAD, so no commit came after the merge. (It is
+  not an ancestry check: that gives wrong answers with squash merges.)
+- **Clean.** `git status --porcelain` is empty.
+- **Not in use.** It is not the main worktree, not locked, not the session's current directory, and no running
+  process has its current directory inside it (Windows and Linux read it; where it cannot be read, a process whose
+  command line names the worktree keeps it too).
+- **Branch kept.** Branches are never deleted.
+
+Then Concordia stops the worktree's fsmonitor daemon, runs `git worktree remove` (never `--force`) and
+`git worktree prune`. It runs when the session ends and on demand with `concordia-hook cleanup worktrees`, which the
+skills can call after a merge; `--dry-run` only reports. `cleanup.enabled: false` or `cleanup.worktrees: false` turns it
+off.
 
 ## Build from source
 
