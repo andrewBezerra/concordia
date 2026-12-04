@@ -43,20 +43,26 @@ otherwise pick the smaller one. Process that is heavier than the task wastes the
 6. Fix findings with confidence ≥ 0.7 and severity medium or high. Mention the ones you dismiss and why.
 
 ### Large
-1. Delegate to the **planner** subagent with the request and any issue text.
-2. Show the plan to the user and **wait for approval**. Do not write code before approval.
+1. **The planner is the exception, not the step.** Start the **planner** subagent only when one of these holds:
+   - the request is ambiguous: a rule, a status code, an error or a boundary the request leaves open and you cannot settle from the request and the code;
+   - the change migrates data that already exists (a schema or migration over a live store), where a wrong order loses data;
+   - the change spans more than one project or service, and the order of the work matters.
+   Otherwise (a new schema in a new store, a new dependency, a security-sensitive endpoint with a clear contract), write a plan of at most 5 lines in your triage message (files to touch, order, the one risk) and go on; do not wait for approval.
+2. With the planner: show its plan to the user and **wait for approval**. Do not write code before approval.
 3. Continue as in Medium, from step 2, implementing the plan in small steps and running the
    affected tests after each step.
 4. Review with every lens the triage selects, in one reviewer (section 3).
 
-## 3. Review (medium and large)
+## 3. Review (medium and large; a reviewer only when the pack says `full`)
 
 1. Run `"<Concordia helper>" review-pack` (add `--base <ref>` if the work spans commits).
    It writes the diff and stats to a pack file and prints JSON with the selected lenses. If the JSON says
    `"truncated": true`, the pack does not hold the whole diff: `omittedFiles` lists what is missing (a name
    marked `(cut)` is only partly there). Tell the reviewer to read those with `git diff <base> -- <file>`,
    or run again with a larger `--max-lines`.
-2. Medium and large: start **one** reviewer subagent that covers every lens: the general lens plus all the
+2. Read `reviewer` in the JSON. `none` (no risk lens, at most 60 changed lines, one project): do not start a
+   reviewer. Read the pack yourself once, fix what you find, and write `Review: none (no risk lens, N lines)` in the
+   report. `full`: start **one** reviewer subagent that covers every lens: the general lens plus all the
    lenses listed in the JSON (all four when `escalateAll` is true). One reviewer reads the pack once, where
    one reviewer per lens would read it again each time.
 3. The reviewer's brief is **only** the pack path and the lenses, for example

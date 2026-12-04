@@ -58,4 +58,54 @@ public class LensTriageTests
         Assert.True(result.EscalateAll);
         Assert.Contains(result.EscalationReasons, r => r.Contains("5 projects"));
     }
+
+    [Fact]
+    public void Small_change_with_no_lens_needs_no_reviewer()
+    {
+        var result = LensTriage.Evaluate(["src/Api/Formatting/Money.cs"], NoAddedLines, 20, 1, DotNet);
+
+        Assert.Equal("none", result.Reviewer);
+    }
+
+    [Theory]
+    [InlineData("src/Api/Auth/TokenService.cs")]
+    [InlineData("src/Api/Domain/Rules.cs")]
+    [InlineData("src/Api/Endpoints/Orders.cs")]
+    [InlineData("src/Api/Data/OrderRepository.cs")]
+    public void A_risk_lens_always_keeps_the_full_reviewer_even_on_a_tiny_change(string file)
+    {
+        var result = LensTriage.Evaluate([file], NoAddedLines, 3, 1, DotNet);
+
+        Assert.NotEmpty(result.Lenses);
+        Assert.Equal("full", result.Reviewer);
+    }
+
+    [Fact]
+    public void A_signal_in_added_lines_keeps_the_full_reviewer()
+    {
+        var added = new Dictionary<string, List<string>> { ["src/Api/Formatting/Money.cs"] = ["var x = task.Result;"] };
+
+        var result = LensTriage.Evaluate(["src/Api/Formatting/Money.cs"], added, 5, 1, DotNet);
+
+        Assert.Equal("full", result.Reviewer);
+    }
+
+    [Theory]
+    [InlineData(60, 1, "none")]
+    [InlineData(61, 1, "full")]
+    [InlineData(10, 2, "full")]
+    public void The_reviewer_is_skipped_only_for_a_small_change_in_one_project(int lines, int projects, string expected)
+    {
+        var result = LensTriage.Evaluate(["src/Api/Formatting/Money.cs"], NoAddedLines, lines, projects, DotNet);
+
+        Assert.Equal(expected, result.Reviewer);
+    }
+
+    [Fact]
+    public void An_escalated_change_keeps_the_full_reviewer()
+    {
+        var result = LensTriage.Evaluate(["src/Api/Formatting/Money.cs"], NoAddedLines, 900, 1, DotNet);
+
+        Assert.Equal("full", result.Reviewer);
+    }
 }

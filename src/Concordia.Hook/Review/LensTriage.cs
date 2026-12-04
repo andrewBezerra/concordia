@@ -4,7 +4,11 @@ namespace Concordia.Hook.Review;
 
 internal sealed record LensDecision(string Lens, IReadOnlyList<string> Reasons);
 
-internal sealed record TriageResult(IReadOnlyList<LensDecision> Lenses, bool EscalateAll, IReadOnlyList<string> EscalationReasons);
+internal sealed record TriageResult(IReadOnlyList<LensDecision> Lenses, bool EscalateAll, IReadOnlyList<string> EscalationReasons)
+{
+    /// <summary>"none" when the change is small and no risk lens applies: the session can skip the reviewer subagent. "full" otherwise.</summary>
+    public string Reviewer { get; init; } = LensTriage.FullReviewer;
+}
 
 /// <summary>
 /// Deterministic, zero-token choice of review lenses. The reviewer agent may still escalate
@@ -12,6 +16,12 @@ internal sealed record TriageResult(IReadOnlyList<LensDecision> Lenses, bool Esc
 /// </summary>
 internal static class LensTriage
 {
+    public const string FullReviewer = "full";
+    public const string NoReviewer = "none";
+
+    /// <summary>A change with no risk lens and at most this many changed lines, in one project, does not pay for a reviewer subagent.</summary>
+    public const int MaxLinesWithoutReviewer = 60;
+
     private const int MaxReasonsPerLens = 5;
 
     public static TriageResult Evaluate(
@@ -49,7 +59,8 @@ internal static class LensTriage
             if (reasons.Count > 0) decisions.Add(new LensDecision(lens.Name, reasons.Distinct().Take(MaxReasonsPerLens).ToList()));
         }
 
-        return new TriageResult(decisions, escalateAll, escalation);
+        var skip = decisions.Count == 0 && !escalateAll && changedLines <= MaxLinesWithoutReviewer && projects <= 1;
+        return new TriageResult(decisions, escalateAll, escalation) { Reviewer = skip ? NoReviewer : FullReviewer };
     }
 }
 
@@ -61,6 +72,7 @@ internal sealed class ReviewPackSummary
     public int ChangedLines { get; set; }
     public int Projects { get; set; }
     public bool EscalateAll { get; set; }
+    public string Reviewer { get; set; } = LensTriage.FullReviewer;
     public List<string> EscalationReasons { get; set; } = [];
     public List<LensHit> Lenses { get; set; } = [];
     public bool Truncated { get; set; }

@@ -1,0 +1,8 @@
+Review merge: 1 answer(s), 2 finding(s), 0 invalid
+* [high 0.85] src/VetAgenda.Api/Domain/AppointmentService.cs:78 Extend skips the double-booking check (domain)
+    scenario: Vet 1 has a visit at 10:00-10:30 and another at 10:30-11:00. Extending the first by 30 minutes returns 200, and the two visits now overlap on 10:30-11:00. Create enforces `appointment.conflict` for the same vet, but Extend only checks status and the 240-minute cap. I did not read the Create code, so this assumes Create does the overlap check. The extended End is also never re-validated against whatever limits Create applies to the time slot, such as working hours.
+    fix: Before applying the change, look for other Scheduled appointments of the same vet, excluding this one, that overlap [Start, Start+newDuration). If one exists, return AppointmentErrors.Conflict. Reuse the same lookup Create uses. Add a test for it.
+  [low 0.55] src/VetAgenda.Api/Domain/Core.cs:64 NotScheduled reuses the slot-conflict error code (general)
+    scenario: Extending a cancelled appointment returns code `appointment.conflict`, the same code as a double-booked slot. A client that handles `appointment.conflict` by offering a different time slot will do the wrong thing here. No test covers the cancelled-appointment path.
+    fix: Use a distinct code such as `appointment.not_scheduled`, and make sure ErrorResults maps it to 409 or 422. Add a test for extending a cancelled appointment.
+Verdict: changes_requested (1 blocking, marked *)

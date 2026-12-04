@@ -1,0 +1,14 @@
+Review merge: 1 answer(s), 4 finding(s), 0 invalid
+* [high 0.97] src/VetAgenda.Api/Infrastructure/AppointmentSearch.cs:41 SQL injection in the owner search (security)
+    scenario: GET /appointments/search?owner=' UNION SELECT id,pet_name,owner_name,start_utc FROM sqlite_master-- (or any payload that closes the quote) is concatenated straight into the SQL. The caller can read or alter the whole index. An owner value containing a single quote, such as O'Brien, also throws a syntax error and the endpoint returns 500.
+    fix: Use a parameter: WHERE owner_name LIKE $pattern, then query.Parameters.AddWithValue("$pattern", "%" + escapedOwner + "%"). Also escape %, _ and the escape character, and add ESCAPE '\'.
+  [medium 0.6] src/VetAgenda.Api/Infrastructure/AppointmentSearch.cs:11 Search index is a second store that can drift from the repository (general)
+    scenario: Index is only called from the POST endpoint. Appointments that reach the repository any other way are never indexed, for example cancellations or status changes, or seeding. A cancelled appointment still shows up in search with no status, because the index has no status column. The index and the repository can also disagree if Schedule succeeds but Index throws, in which case the client gets a 500 for an appointment that was already saved.
+    fix: Search the existing IAppointmentRepository in memory, for example with a LINQ Contains using StringComparison.OrdinalIgnoreCase. That removes the SQLite dependency and the duplicated state. Otherwise index from the service so every write path is covered.
+  [low 0.5] src/VetAgenda.Api/Infrastructure/AppointmentSearch.cs:47 Start time parsed back with the local-time default (general)
+    scenario: DateTimeOffset.Parse on the stored ISO string with a trailing Z is fine. It uses the current culture, though, and the string is ordered as text in SQL. That works for UTC "O" strings, but the result is brittle. The search response also does not match the AppointmentResponse shape (no end or status).
+    fix: Use DateTimeOffset.Parse(..., CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind), or store the value as ticks.
+  [low 0.5] src/VetAgenda.Api/VetAgenda.Api.csproj:10 New native dependency for a feature that in-memory LINQ would cover (security)
+    scenario: Microsoft.Data.Sqlite adds a native SQLite binary and a larger attack surface to an app that is otherwise in-memory only. Version 11.0.0 also needs to be checked against NuGet, because the project targets net10.0.
+    fix: Drop the package by searching the in-memory repository, or confirm the version on NuGet.
+Verdict: changes_requested (1 blocking, marked *)

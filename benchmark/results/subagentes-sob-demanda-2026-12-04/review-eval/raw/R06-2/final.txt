@@ -1,0 +1,5 @@
+Review merge: 1 answer(s), 1 finding(s), 0 invalid
+  [low 0.6] src/VetAgenda.Api/Domain/AppointmentService.cs:74 Integer overflow in the page offset returns the first page (general)
+    scenario: GET /appointments?owner=Carla&page=2147483647&pageSize=50 passes validation, because only a lower bound is checked on page. (page - 1) * pageSize is computed in unchecked int arithmetic. 2147483646 * 50 wraps to -100. Skip with a negative count skips nothing, so the response returns the first 50 appointments and reports page=2147483647. A page far beyond the data should return an empty list.
+    fix: Compute the offset as long, for example Skip((int)Math.Min((long)(page - 1) * pageSize, int.MaxValue)). Alternatively, cap page or return an empty list when the offset is >= all.Count.
+Verdict: approve

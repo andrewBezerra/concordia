@@ -1,0 +1,8 @@
+Review merge: 1 answer(s), 2 finding(s), 0 invalid
+* [high 0.95] src/VetAgenda.Api/Domain/AppointmentService.cs:91 Availability counts cancelled appointments as busy (domain)
+    scenario: A 10:00 appointment is cancelled through the new cancel endpoint. Create ignores cancelled appointments: line 38 filters on Status == Scheduled. Availability has no such filter, so the 10:00 slot is still reported as taken. A client that trusts the availability list can never offer the freed slot, even though booking it would succeed.
+    fix: Add `a.Status == AppointmentStatus.Scheduled` to the Where clause at line 92. Add a test that cancels an appointment and then expects its slots in the availability list.
+  [low 0.55] src/VetAgenda.Api/Domain/Core.cs:64 AlreadyCancelled reuses the code appointment.conflict (general)
+    scenario: Cancelling an appointment twice returns 409 with code appointment.conflict, the same code as a double-booked slot. A client that branches on `code` cannot tell a slot collision from a repeat cancel. The repeat cancel could be shown as 'time slot taken'.
+    fix: Use a distinct code that still ends in .conflict, for example appointment.already_cancelled. The ErrorResults status mapping needs it to end in .conflict for 409. Add a test for the second cancel.
+Verdict: changes_requested (1 blocking, marked *)

@@ -1,0 +1,11 @@
+Review merge: 1 answer(s), 3 finding(s), 0 invalid
+* [high 0.9] src/VetAgenda.Api/Domain/AppointmentService.cs:75 Reschedule treats back-to-back appointments as conflicts (domain)
+    scenario: The vet has a 10:00-11:00 appointment. Moving another 30-minute appointment to 11:00 gives a.End == newStart. The check `a.Start <= newEnd && newStart <= a.End` is inclusive, so it returns 409. Schedule uses the strict `Overlaps` (`Start < end && start < End`) and allows adjacent slots. The same slot is bookable through Schedule but not through Reschedule. No test covers adjacency.
+    fix: Reuse the shared rule: `.Any(a => a.Overlaps(newStart, newEnd))`. Add tests for moving to start exactly at another appointment's end and to end exactly at another's start.
+  [low 0.6] src/VetAgenda.Api/Domain/Core.cs:64 NotScheduled reuses the code appointment.conflict (general)
+    scenario: A client reschedules a cancelled appointment and receives `appointment.conflict`. This is the same code as a real slot clash, so clients that branch on `code` show 'slot taken' for a cancelled appointment. The code is also not unique per error.
+    fix: Use a distinct code such as `appointment.not_scheduled`, and add a test for rescheduling a cancelled appointment.
+  [low 0.5] src/VetAgenda.Api/Domain/AppointmentService.cs:74 Same-day filter uses DateTimeOffset.Date, which is the local-offset date (domain)
+    scenario: `Start.Date` is the date in each value's own offset. The convention says times are UTC, but the reschedule endpoint does not normalize `newStart`. A request with `start` as `2026-12-05T23:00-03:00` has `.Date` of Dec 5, while the same instant stored as UTC is Dec 6 00:00. The clash is missed and the vet is double-booked. Schedule has the same weakness, so this is inherited, but Reschedule adds a new path to it. The prefilter also adds nothing, because the overlap test alone is correct.
+    fix: Drop the `.Date` prefilter, or compare `UtcDateTime.Date`. Convert `newStart` to UTC with `ToUniversalTime()` before use.
+Verdict: changes_requested (1 blocking, marked *)

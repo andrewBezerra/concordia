@@ -1,0 +1,14 @@
+Review merge: 1 answer(s), 4 finding(s), 0 invalid
+* [high 0.97] src/VetAgenda.Api/Infrastructure/AppointmentSearch.cs:41 SQL injection in owner search (security)
+    scenario: GET /appointments/search?owner=' UNION SELECT id,id,id,id FROM appointment-- (or any quote-breaking input) is concatenated straight into the SQL string. A caller can change the query, and the Guid.Parse and DateTimeOffset.Parse calls on the results can be made to throw. The endpoint has no authentication.
+    fix: Use a parameter: CommandText = "... WHERE owner_name LIKE $owner ESCAPE '\\' ..."; Parameters.AddWithValue("$owner", "%" + Escape(owner) + "%"). Escape %, _ and \ in the input so they are matched literally.
+  [medium 0.6] src/VetAgenda.Api/Endpoints/AppointmentEndpoints.cs:46 Search index is a second in-memory store that can drift from the repository (general)
+    scenario: The index is written only in the POST handler. Any other path that creates or changes an appointment (the service itself, seed data, a future cancel or reschedule) is not indexed. Search then returns stale or missing data, for example a cancelled appointment still appears. The index also holds a second copy of the data in the process.
+    fix: Index inside AppointmentService, or have the search query IAppointmentRepository. A LINQ Contains with StringComparison.OrdinalIgnoreCase over the in-memory repository would make SQLite unnecessary.
+  [low 0.55] src/VetAgenda.Api/Endpoints/AppointmentEndpoints.cs:53 Search returns SearchHit with a different shape from AppointmentResponse, with no cap on results (general)
+    scenario: Owner 'a' matches nearly every appointment, so the whole table is returned in one response with no limit. The hit also omits End and Status, unlike the other appointment endpoints. The Start value is parsed back from a string and may be shaped differently from what the other endpoints return.
+    fix: Add a limit, and return the same response shape as the other endpoints.
+  [low 0.5] src/VetAgenda.Api/VetAgenda.Api.csproj:10 New dependency Microsoft.Data.Sqlite 11.0.0 added only for an in-memory index (security)
+    scenario: A native SQLite dependency enlarges the attack surface, and it is the reason the injection above is possible. The same lookup could be done over the existing in-memory repository. Version 11.0.0 is also a guess about what the registry has as the latest stable release, and I could not check it.
+    fix: Drop the dependency and use the repository. If you keep it, confirm that the version is the latest stable release.
+Verdict: changes_requested (1 blocking, marked *)

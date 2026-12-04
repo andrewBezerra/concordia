@@ -94,6 +94,7 @@ internal static class ReviewPackCommand
             ChangedLines = changedLines,
             Projects = projects,
             EscalateAll = triage.EscalateAll,
+            Reviewer = triage.Reviewer,
             EscalationReasons = triage.EscalationReasons.ToList(),
             Lenses = triage.Lenses.Select(l => new LensHit { Lens = l.Lens, Reasons = l.Reasons.ToList() }).ToList(),
             Truncated = fit.Truncated,
@@ -120,6 +121,7 @@ internal static class ReviewPackCommand
         text.AppendLine(triage.EscalateAll
             ? $"- Escalation: all lenses ({string.Join("; ", triage.EscalationReasons)})"
             : "- Escalation: none");
+        text.AppendLine($"- Reviewer: {triage.Reviewer}");
         text.AppendLine().AppendLine("## Lenses selected by triage").AppendLine();
         if (triage.Lenses.Count == 0) text.AppendLine("- none (general review only)");
         foreach (var lens in triage.Lenses) text.AppendLine($"- **{lens.Lens}**: {string.Join("; ", lens.Reasons)}");

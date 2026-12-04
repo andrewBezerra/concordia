@@ -1,0 +1,5 @@
+Review merge: 1 answer(s), 1 finding(s), 0 invalid
+  [low 0.6] src/VetAgenda.Api/Domain/Core.cs:66 AlreadyCancelled reuses the code appointment.conflict, which already means a slot overlap (domain)
+    scenario: A client that handles 409 with code appointment.conflict as "slot taken, pick another time" gets the same code when it cancels an appointment that is already cancelled. It cannot tell the two apart without parsing the message text. No test covers the already-cancelled path (second cancel returns 409), so the code and status are unverified.
+    fix: Use a distinct code ending in .conflict, such as appointment.already_cancelled. The ErrorResults mapping still returns 409 for it. Add a test that cancels twice.
+Verdict: approve
