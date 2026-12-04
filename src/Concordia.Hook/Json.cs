@@ -19,6 +19,9 @@ internal sealed class HookInput
     [JsonPropertyName("agent_type")] public string? AgentType { get; set; }
     [JsonPropertyName("last_assistant_message")] public string? LastAssistantMessage { get; set; }
 
+    /// <summary>Stop only: the session's background tasks (shells, agents) and their status.</summary>
+    [JsonPropertyName("background_tasks")] public List<BackgroundTask>? BackgroundTasks { get; set; }
+
     public string WorkingDirectory => string.IsNullOrEmpty(Cwd) ? Directory.GetCurrentDirectory() : Cwd;
 
     public static HookInput Read(TextReader reader)
@@ -38,6 +41,15 @@ internal sealed class ToolInput
     [JsonPropertyName("prompt")] public string? Prompt { get; set; }
 
     [JsonIgnore] public string? TargetPath => FilePath ?? NotebookPath;
+}
+
+internal sealed class BackgroundTask
+{
+    [JsonPropertyName("id")] public string? Id { get; set; }
+    [JsonPropertyName("type")] public string? Type { get; set; }
+    [JsonPropertyName("status")] public string? Status { get; set; }
+    [JsonPropertyName("description")] public string? Description { get; set; }
+    [JsonPropertyName("command")] public string? Command { get; set; }
 }
 
 /// <summary>Common hook output fields understood by Claude Code.</summary>

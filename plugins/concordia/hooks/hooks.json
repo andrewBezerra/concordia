@@ -41,7 +41,15 @@
     "Stop": [
       {
         "hooks": [
-          { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/concordia-hook\" stop", "timeout": 1860 }
+          { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/concordia-hook\" stop", "timeout": 1860 },
+          { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/concordia-hook\" cleanup stop", "timeout": 60 }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/concordia-hook\" cleanup end", "timeout": 60 }
         ]
       }
     ]

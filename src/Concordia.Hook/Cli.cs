@@ -20,6 +20,7 @@ internal static class Cli
                 "prompt-submit" => SessionFilesCommand.PromptSubmit(HookInput.Read(stdin), stdout),
                 "subagent-stop" => SessionFilesCommand.SubagentStop(HookInput.Read(stdin)),
                 "session-start" => SessionStartCommand.Run(HookInput.Read(stdin), stdout),
+                "cleanup" => Cleanup.CleanupCommand.Run(rest, HookInput.Read(stdin), stdout),
                 "review-pack" => ReviewPackCommand.Run(rest, Directory.GetCurrentDirectory(), stdout, stderr),
                 "review-merge" => ReviewMergeCommand.Run(rest, Directory.GetCurrentDirectory(), stdout, stderr),
                 "issue-criteria" => IssueCriteriaCommand.Run(rest, stdin, stdout, stderr),
@@ -58,7 +59,9 @@ internal static class Cli
               stop            Verification gate: format, build and test before the agent may finish
               prompt-submit   Save the user's /concordia request to a file and tell the agent where it is
               subagent-stop   Save a reviewer's final answer for review-merge --last
-              session-start   Print a one-line context note for the agent
+              session-start   Print a one-line context note for the agent, and mark the session's shells
+              cleanup stop|end
+                              Stop the processes the session left running (Stop and SessionEnd)
 
             Helper commands:
               review-pack [--base <ref>] [--max-lines <n>]

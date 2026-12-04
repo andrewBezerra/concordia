@@ -93,6 +93,11 @@ internal static class ConfigLoader
             Markers = user.TestGuard?.Markers ?? preset.TestGuard?.Markers,
             Skips = user.TestGuard?.Skips ?? preset.TestGuard?.Skips,
         },
+        Cleanup = new CleanupOptions
+        {
+            Enabled = user.Cleanup?.Enabled ?? preset.Cleanup?.Enabled,
+            Keep = user.Cleanup?.Keep ?? preset.Cleanup?.Keep,
+        },
     };
 
     private static Dictionary<string, LensRule> MergeLenses(Dictionary<string, LensRule>? preset, Dictionary<string, LensRule>? user)
