@@ -26,7 +26,13 @@ unavoidable, keeps the process proportional to the task, and measures the result
 The hooks are a single native binary (C#, Native AOT): a few milliseconds per call and nothing to
 install besides Claude Code (2.1.287 or later for the panel; `gh` is optional, for its CI card). A .NET preset ships built in; other stacks work through `concordia.json`.
 
-> Status: early (0.5). The benchmark numbers will be published in this README once collected.
+> Status: early (0.6). The benchmark numbers will be published in this README once collected.
+
+## What's new in 0.6
+
+- **[Smaller agents at their desks.](#the-panel)** Each subagent in the panel is a 12×12 character (6 terminal rows, was
+  8) with the tool of its trade: a moving line chart for the planner, a book turning its pages for the reviewer, a
+  bubbling test tube for the test author, and a conductor with a baton for the main session.
 
 ## What's new in 0.5.1
 
