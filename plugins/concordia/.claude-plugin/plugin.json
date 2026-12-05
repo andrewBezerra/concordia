@@ -1,0 +1,22 @@
+{
+  "name": "concordia",
+  "version": "0.6.3",
+  "description": "Agent orchestration that proves what it ships: verification gates enforced by hooks, a process sized to the task, and risk-based review lenses.",
+  "author": {
+    "name": "Carlos Andrew Costa Bezerra",
+    "url": "https://github.com/andrewBezerra"
+  },
+  "homepage": "https://github.com/andrewBezerra/concordia",
+  "repository": "https://github.com/andrewBezerra/concordia",
+  "license": "MIT",
+  "types": "./types/index.d.ts",
+  "userConfig": {
+    "animate_sprites": {
+      "type": "boolean",
+      "title": "Animate the agents' sprites",
+      "description": "Move the pixel-art characters of the agents at work in the Concordia panel, four frames a second, only while the panel shows one. Off, they stand still.",
+      "default": true
+    }
+  },
+  "keywords": ["orchestration", "verification", "tdd", "code-review", "dotnet"]
+}
