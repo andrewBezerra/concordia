@@ -20,6 +20,9 @@ internal sealed class HookInput
     [JsonPropertyName("agent_type")] public string? AgentType { get; set; }
     [JsonPropertyName("last_assistant_message")] public string? LastAssistantMessage { get; set; }
 
+    /// <summary>SubagentStop only: the subagent's own transcript (JSON lines).</summary>
+    [JsonPropertyName("agent_transcript_path")] public string? AgentTranscriptPath { get; set; }
+
     /// <summary>Stop only: the session's background tasks (shells, agents) and their status.</summary>
     [JsonPropertyName("background_tasks")] public List<BackgroundTask>? BackgroundTasks { get; set; }
 
