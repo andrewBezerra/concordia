@@ -215,7 +215,11 @@ internal static partial class CleanupCommand
         }
     }
 
-    internal static string ReminderPath(string sessionId) => Path.Combine(Path.GetTempPath(), "concordia", $"cleanup-{sessionId}.txt");
+    /// <summary>
+    /// In the user's own folder, not the temp folder: on Linux and macOS /tmp is shared, and another user could plant the
+    /// folder or a link with this name and have the hook write or delete a file of theirs.
+    /// </summary>
+    internal static string ReminderPath(string sessionId) => Path.Combine(UserFolder.Path, "cleanup", $"reminder-{sessionId}.txt");
 
     private static void TryDelete(string path)
     {

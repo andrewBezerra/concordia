@@ -21,6 +21,15 @@ public class CleanupCommandTests : IDisposable
     private static BackgroundTask Running(string id) => new() { Id = id, Status = "running", Description = $"task {id}" };
 
     [Fact]
+    public void The_reminder_lives_in_the_users_folder_not_in_the_shared_temp_folder()
+    {
+        var reminder = Path.GetFullPath(CleanupCommand.ReminderPath(_session));
+
+        Assert.False(reminder.StartsWith(Path.GetFullPath(Path.GetTempPath()), StringComparison.OrdinalIgnoreCase));
+        Assert.StartsWith(Path.GetFullPath(UserFolder.Path), reminder, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
     public void With_background_tasks_running_it_kills_nothing_and_reminds_once_per_distinct_set()
     {
         var captured = 0;

@@ -28,6 +28,15 @@ install besides Claude Code (2.1.287 or later for the panel; `gh` is optional, f
 
 > Status: early (0.6). The benchmark numbers will be published in this README once collected.
 
+## What's new in 0.6.3
+
+- **Fixes from a real run ([#58](https://github.com/andrewBezerra/concordia/issues/58)).** `review-merge --last` finds a
+  reviewer's answer handed back through the hand-back tool, also when the pack is in a linked worktree; and a request
+  made in a session that starts outside a git repository is saved to `~/.claude/concordia/requests/`.
+- **The cleanup reminder lives in your own folder.** The note that keeps the "background tasks still running" reminder
+  from repeating moved from the shared temp folder to `~/.claude/concordia/cleanup/`, so on Linux and macOS another
+  user cannot plant a file or a link there for the hook to write or delete.
+
 ## What's new in 0.6.2
 
 - **The gate waits for background subagents.** A Stop while a subagent the session started is still running (the test
