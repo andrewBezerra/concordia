@@ -28,6 +28,12 @@ install besides Claude Code (2.1.287 or later for the panel; `gh` is optional, f
 
 > Status: early (0.6). The benchmark numbers will be published in this README once collected.
 
+## What's new in 0.6.1
+
+- **A leaner test author.** The test-author agent reads only the files its brief names plus one pattern test, writes
+  first, runs only the new tests once, and groups same-behavior cases into one parameterized test. In the benchmark
+  its median cost fell from 0.229 to 0.162 USD per task.
+
 ## What's new in 0.6
 
 - **[Smaller agents at their desks.](#the-panel)** Each subagent in the panel is a 12×12 character (6 terminal rows, was

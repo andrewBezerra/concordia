@@ -36,7 +36,10 @@ otherwise pick the smaller one. Process that is heavier than the task wastes the
 
 ### Medium
 1. The acceptance criteria are in the request. Do not write them out again; ask only if one is genuinely missing.
-2. Delegate to the **test-author** subagent: the brief points at the request file (see "Briefing") and the relevant paths. It writes failing tests.
+2. Delegate to the **test-author** subagent: the brief points at the request file (see "Briefing") and the relevant paths. Its brief lists: the numbered criteria (with the codes, status values and
+   examples the tests need), the test project and the name of the new test file, one existing test file as the
+   pattern, the helper file (fixture, `TestApp`), and the production files that hold the contract (routes, response
+   shapes). It reads those and does not explore. It writes failing tests, then builds and runs only them once.
 3. Run those tests yourself and confirm they fail for the expected reason.
 4. Implement until they pass. Never edit the new tests to make them pass; if a test is wrong, say so and why, then fix it.
 5. Review — see section 3.
