@@ -47,6 +47,15 @@ internal static class StopCommand
 
         state.ReportedConfigError = null;
 
+        // 0. Background subagents still running: this is not the end of the work. The session is woken when each one reports,
+        // and the Stop after that runs the whole gate. Verifying now meets the test-author's red tests and blocks for nothing.
+        // Nothing is cleared here, so the files edited so far are formatted and verified at that Stop.
+        if (PendingAgents.Any(input.TranscriptPath, DateTimeOffset.UtcNow))
+        {
+            WriteMessage(stdout, configNotice, null);
+            return 0;
+        }
+
         // 1. Format the files edited since the last stop (once, not per edit).
         var touched = state.Touched.Where(f => File.Exists(Path.Combine(repo.Root, f))).ToList();
         if (touched.Count > 0 && settings.FormatCommand is not null)
